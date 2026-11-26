@@ -33,8 +33,8 @@ From the Grails VS Code extension. Domain, GORM, and controller members are read
 | Controller variables: `params`, `request`, `response`, `session`, `flash`, `grailsApplication`, `servletContext`, `controllerName`, `actionName` | Supported | |
 | Named arguments of `render` and `redirect` | Supported | |
 | Values of `view: "`, `controller: "`, and `action: "` | Supported | Views include folders. Actions come from the named controller, or else the current one. |
-| Classes that are not imported yet | Supported | Project classes only. Adds the import: see [Imports](#imports). |
-| `import` and `import static` statements | Supported | Packages, classes, and static members from the project, its jars, and the JDK. |
+| Classes that are not imported yet | Supported | Project classes only, nested classes included. Adds the import: see [Imports](#imports). |
+| `import` and `import static` statements | Supported | Packages, classes, and static members from the project, its jars, and the JDK. Nested classes of the project, and the public nested classes of a jar or JDK class once you type the class and a dot, such as `java.util.Map.`. |
 | Keys inside `mapping` blocks | Not supported | |
 | `addTo*` and `removeFrom*` | Not supported | GORM resolves them at run time. |
 
@@ -48,6 +48,8 @@ Completing a class that is not imported yet also adds its import, unless the cla
 - in the default package
 
 The import goes after the existing imports. If there are none, it goes after the `package` line. If there is no `package` line, it goes after any shebang line and header comment.
+
+A nested class completes as source writes it, after its outer class, such as `Anova.AnovaResult`. You type its own name, such as `AnovaRes`. It adds the import of its top-level class, `Anova`, by the same rules. Inside the class that declares it, or when the file already imports the nested class, it completes to its own name and adds no import. A private nested class is offered only inside its top-level class.
 
 ## Navigation
 

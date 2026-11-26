@@ -99,7 +99,7 @@ Parsing needs no class path. So the index only runs in the first source set of e
 The symbol index is used for:
 
 - **Workspace symbols.** An empty query returns at most 1,000 symbols, classes first. A nested class is named as source writes it, such as `Sampler.Outer`. A query matches that name or the binary name, so `Sampler.Outer` and `Sampler$Outer` both find the class. The binary name is how a stack trace or `getClass().name` writes it.
-- **Completion of types that are not imported yet.**
+- **Completion of types that are not imported yet.** This includes nested classes, except private ones.
 - **The declaration index.** When a parse changes the type names in a file, the open documents are compiled again.
 
 The index follows saves and file changes.
