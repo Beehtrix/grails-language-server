@@ -27,8 +27,10 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport;
+import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.CompileUnit;
+import org.codehaus.groovy.ast.GenericsType;
 import org.codehaus.groovy.ast.MethodNode;
 import org.codehaus.groovy.ast.ModuleNode;
 import org.codehaus.groovy.ast.Parameter;
@@ -1149,9 +1151,33 @@ class GroovyAnalyzerTest {
     String path = tmp.resolve("src/A.groovy").toString();
     compile(path, "class A {\n  String name\n  Other other\n  void run() {}\n  enum Kind { ONE }\n}\n");
     List<String> symbols = analyzer.symbols(path).stream().map(s -> s.kind + " " + s.container + " " + s.name).collect(Collectors.toList());
-    assertEquals(List.of("CLASS null A", "FIELD A name", "FIELD A other", "METHOD A run", "ENUM null A$Kind", "FIELD A$Kind ONE"), symbols);
+    assertEquals(List.of("CLASS null A", "FIELD A name", "FIELD A other", "METHOD A run", "ENUM null A.Kind", "FIELD A.Kind ONE"), symbols);
     Symbol run = analyzer.symbols(path).get(3);
     assertEquals(3, run.range.startLine);
+  }
+
+  /**
+   * A nested class and a member's container are named as source writes them, as hover shows them; the binary name stays
+   * for the indexes. An anonymous class keeps its {@code $1}: source has no name for it.
+   */
+  @Test
+  void symbolsNameNestedClassesAsSourceWritesThem() {
+    String path = tmp.resolve("A.groovy").toString();
+    compile(path, "package p\nclass A {\n  static class Outer {\n    static class In {\n      void deep() {}\n    }\n  }\n"
+        + "  Runnable anon = new Runnable() { void run() {} }\n}\n");
+    List<String> symbols = analyzer.symbols(path).stream().map(s -> s.kind + " " + s.container + " " + s.name + " " + s.binaryName + " " + s.named)
+        .sorted().collect(Collectors.toList());
+    assertEquals(List.of("CLASS null p.A p.A true", "CLASS null p.A$1 p.A$1 false", "CLASS null p.A.Outer p.A$Outer true", "CLASS null p.A.Outer.In p.A$Outer$In true",
+        "FIELD p.A anon anon true", "METHOD p.A$1 run run true", "METHOD p.A.Outer.In deep deep true"), symbols);
+  }
+
+  /** A page declares a nested class as source writes it, and keeps an anonymous class's {@code $1}, which a dot would make a syntax error. */
+  @Test
+  void pageVariablesDeclareNestedClassesAsSourceWritesThem() {
+    ClassNode entry = ClassHelper.make(Map.Entry.class).getPlainNodeReference();
+    entry.setGenericsTypes(new GenericsType[] { new GenericsType(ClassHelper.STRING_TYPE), new GenericsType(ClassHelper.Integer_TYPE) });
+    assertEquals("java.util.Map.Entry<java.lang.String, java.lang.Integer>", PageVariables.declared(entry, name -> true));
+    assertEquals("p.A$1", PageVariables.declared(new ClassNode("p.A$1", 0, ClassHelper.OBJECT_TYPE), name -> true));
   }
 
   @Test
@@ -1843,7 +1869,7 @@ class GroovyAnalyzerTest {
     String missing = tmp.resolve("src/p/Gone.groovy").toString();
     Map<String, List<Symbol>> found = analyzer.declarations(List.of(a, broken, missing));
     List<String> symbols = found.get(a).stream().map(s -> s.kind + " " + s.container + " " + s.name).collect(Collectors.toList());
-    assertEquals(List.of("CLASS null p.A", "FIELD p.A m", "METHOD p.A run", "CLASS null p.A$In"), symbols, "no toString: @ToString did not run");
+    assertEquals(List.of("CLASS null p.A", "FIELD p.A m", "METHOD p.A run", "CLASS null p.A.In"), symbols, "no toString: @ToString did not run");
     assertEquals(4, found.get(a).get(2).range.startLine);
     assertEquals(List.of(), found.get(broken));
     assertEquals(List.of(), found.get(missing));

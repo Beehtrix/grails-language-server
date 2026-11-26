@@ -135,13 +135,14 @@ public final class Navigation {
       if (node instanceof ClassNode) {
         ClassNode type = (ClassNode) node;
         if (declared.contains(type)) { // not a type it extends or implements
-          symbols.add(new Symbol(type.getName(), kind(node), null, range, !type.isScript() && !ANONYMOUS.matcher(type.getName()).find()));
+          symbols.add(new Symbol(GroovyNodeToStringUtils.sourceName(type.getName()), type.getName(), kind(node), null, range,
+              !type.isScript() && !ANONYMOUS.matcher(type.getName()).find()));
         }
         continue;
       }
       ClassNode owner = (ClassNode) GroovyASTUtils.getEnclosingNodeOfType(node, ClassNode.class, ast);
       String name = node instanceof MethodNode ? ((MethodNode) node).getName() : ((Variable) node).getName();
-      symbols.add(new Symbol(name, kind(node), owner == null ? null : owner.getName(), range));
+      symbols.add(new Symbol(name, kind(node), owner == null ? null : GroovyNodeToStringUtils.sourceName(owner.getName()), range));
     }
     return symbols;
   }

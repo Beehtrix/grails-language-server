@@ -314,7 +314,7 @@ public final class Workspace implements AutoCloseable {
    */
   private void correct(Path file, List<Symbol> declared) {
     List<Symbol> classes = declared.stream().filter(symbol -> CLASS_KINDS.contains(symbol.kind) && symbol.container == null).collect(Collectors.toList());
-    if (!classes.isEmpty() && index.parsed(file, classes.stream().filter(symbol -> symbol.named).map(symbol -> symbol.name).collect(Collectors.toList()))) {
+    if (!classes.isEmpty() && index.parsed(file, classes.stream().filter(symbol -> symbol.named).map(symbol -> symbol.binaryName).collect(Collectors.toList()))) {
       declarationsCorrected.run();
     }
   }

@@ -198,6 +198,28 @@ class CompileServiceTest {
   }
 
   /**
+   * A nested class is named as source writes it, and found by its name either way; the declaration index and the
+   * top-level classes still go by binary names.
+   */
+  @Test
+  void theSymbolIndexNamesNestedClassesAsSourceWritesThem() throws Exception {
+    Path shelf = src.resolve("lib/Shelf.groovy");
+    Files.createDirectories(shelf.getParent());
+    Files.writeString(shelf, "package lib\nclass Shelf {\n  static class Outer {\n    static class In {}\n  }\n}\n");
+    Workspace workspace = workspace();
+    service.setWorkspace(workspace);
+    workspace.indexSymbols().get(60, TimeUnit.SECONDS);
+    List<String> nested = List.of("lib/Shelf.groovy CLASS lib.Shelf.Outer", "lib/Shelf.groovy CLASS lib.Shelf.Outer.In");
+    assertEquals(nested, found("Outer"));
+    assertEquals(nested, found("shelf.outer"), "as source writes it");
+    assertEquals(nested, found("Shelf$Outer"), "a binary name, as a stack trace writes it");
+    assertEquals(List.of("lib/Shelf.groovy CLASS lib.Shelf.Outer.In"), found("Outer$In"));
+    assertEquals(shelf, workspace.declarations().fileOf("lib.Shelf$Outer$In", List.of(src)));
+    assertEquals(List.of(), workspace.declarations().classesNamed("In", List.of(src)), "not a top-level class");
+    assertEquals(List.of("lib.Shelf"), workspace.symbols().types(List.of(src)).stream().map(symbol -> symbol.name).collect(Collectors.toList()));
+  }
+
+  /**
    * The parse behind the symbol index corrects the type names the text scan got wrong (a dollar-slashy string read
    * as a comment), and the open documents compile again; a file that does not parse keeps the names of the scan.
    */

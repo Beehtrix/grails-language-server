@@ -42,8 +42,9 @@ public final class SymbolIndex {
   public static final int EMPTY_QUERY_LIMIT = 1000;
 
   /**
-   * Symbols whose name contains {@code query}, ignoring case. An empty query gets {@link #EMPTY_QUERY_LIMIT} symbols
-   * at most, classes before members.
+   * Symbols whose name, as source writes it or binary, contains {@code query}, ignoring case: {@code Outer.In} and
+   * {@code Outer$In} both find a nested class. An empty query gets {@link #EMPTY_QUERY_LIMIT} symbols at most, classes
+   * before members.
    */
   public List<Found> search(String query) {
     if (query.isEmpty()) {
@@ -65,7 +66,8 @@ public final class SymbolIndex {
     List<Found> found = new ArrayList<>();
     files.forEach((file, symbols) -> {
       for (Symbol symbol : symbols) {
-        if (symbol.name.toLowerCase(Locale.ROOT).contains(lowerCase)) {
+        if (symbol.name.toLowerCase(Locale.ROOT).contains(lowerCase)
+            || symbol.binaryName.indexOf('$') >= 0 && symbol.binaryName.toLowerCase(Locale.ROOT).contains(lowerCase)) {
           found.add(new Found(file, symbol));
         }
       }
@@ -81,7 +83,7 @@ public final class SymbolIndex {
         return;
       }
       for (Symbol symbol : symbols) {
-        if (symbol.container == null && symbol.name.indexOf('$') < 0) {
+        if (symbol.container == null && symbol.binaryName.indexOf('$') < 0) {
           types.add(symbol);
         }
       }

@@ -6,9 +6,15 @@ public final class Symbol {
     CLASS, INTERFACE, ENUM, METHOD, FIELD, VARIABLE
   }
 
+  /** The name as source writes it: a class's qualified name with a nested class after a dot ({@code p.Outer.Inner}). */
   public final String name;
+  /**
+   * A class's binary name ({@code p.Outer$Inner}), as the class loader and the declaration index name it; for a member,
+   * its name.
+   */
+  public final String binaryName;
   public final Kind kind;
-  /** Name of the enclosing class, or null for a top-level class. */
+  /** Name of the enclosing class, as source writes it, or null for a class. */
   public final String container;
   public final Range range;
   /**
@@ -17,12 +23,14 @@ public final class Symbol {
    */
   public final boolean named;
 
+  /** A member, or a top-level class, whose binary name is its name. */
   public Symbol(String name, Kind kind, String container, Range range) {
-    this(name, kind, container, range, true);
+    this(name, name, kind, container, range, true);
   }
 
-  public Symbol(String name, Kind kind, String container, Range range, boolean named) {
+  public Symbol(String name, String binaryName, Kind kind, String container, Range range, boolean named) {
     this.name = name;
+    this.binaryName = binaryName;
     this.kind = kind;
     this.container = container;
     this.range = range;

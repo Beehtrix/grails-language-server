@@ -302,7 +302,7 @@ final class PageVariables {
     if (!resolves.test(binary)) {
       return null;
     }
-    String qualified = binary.replace('$', '.');
+    String qualified = GroovyNodeToStringUtils.sourceName(binary);
     GenericsType[] generics = type.getGenericsTypes();
     if (generics == null || generics.length == 0) {
       return qualified;
