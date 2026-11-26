@@ -23,10 +23,11 @@ import io.github.vdassios.grailsls.api.Symbol;
 /**
  * Completion of the name on an import line, read from the line's text: a line being typed often does not parse, and on
  * Groovy 2.5 an import node may carry the next import's position. The names are the packages directly below the
- * package typed so far and its classes, of the project ({@link SourceLookup#types()}) and of the class path's jars and
- * the JDK, plus the project's classes deeper down or by simple name, as upstream offered them; each item replaces the
- * whole name typed, with its qualified name. On a static import naming a class the
- * compile resolved, the class's static members instead ({@link Completions#staticMembers}).
+ * package typed so far and its classes, of the project ({@link SourceLookup#types()}, nested ones too) and of the class
+ * path's jars and the JDK, plus the project's classes deeper down or by simple name, as upstream offered them; a nested
+ * class as source writes it ({@code import p.Outer.In}), as Groovy imports it. Each item replaces the whole name typed,
+ * with its qualified name. On a static import naming a class the compile resolved, the class's static members instead
+ * ({@link Completions#staticMembers}).
  */
 final class Imports {
   /** {@code import a.b.C}, {@code import static a.b.C.m}: the line up to the position. */
@@ -73,12 +74,13 @@ final class Imports {
     List<Completion> classes = new ArrayList<>();
     Set<String> seen = new LinkedHashSet<>();
     for (Symbol type : lookup.types()) {
-      int dot = type.name.lastIndexOf('.');
+      // the binary name tells where the package ends: p.Outer$In is the class Outer.In of p
+      int dot = type.binaryName.lastIndexOf('.');
       if (dot < 0) {
         continue; // the default package cannot be imported from
       }
-      String typePackage = type.name.substring(0, dot);
-      String simpleName = type.name.substring(dot + 1);
+      String typePackage = type.binaryName.substring(0, dot);
+      String simpleName = type.name.substring(type.name.lastIndexOf('.') + 1);
       if (typePackage.length() > prefix.length() && typePackage.startsWith(prefix)) {
         int end = typePackage.indexOf('.', prefix.length());
         packages.add(end < 0 ? typePackage : typePackage.substring(0, end));

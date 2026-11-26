@@ -75,7 +75,10 @@ public final class SymbolIndex {
     return found;
   }
 
-  /** Top-level classes declared in files below {@code roots} (every file indexed is source). */
+  /**
+   * Classes declared in files below {@code roots} (every file indexed is source): top-level ones, and nested ones that
+   * the source names and that are not private. A private class is named only in its own file, which the compile has.
+   */
   public List<Symbol> types(List<Path> roots) {
     List<Symbol> types = new ArrayList<>();
     files.forEach((file, symbols) -> {
@@ -83,7 +86,7 @@ public final class SymbolIndex {
         return;
       }
       for (Symbol symbol : symbols) {
-        if (symbol.container == null && symbol.binaryName.indexOf('$') < 0) {
+        if (symbol.container == null && (symbol.binaryName.indexOf('$') < 0 || symbol.named && !symbol.isPrivate && symbol.name.indexOf('$') < 0)) {
           types.add(symbol);
         }
       }

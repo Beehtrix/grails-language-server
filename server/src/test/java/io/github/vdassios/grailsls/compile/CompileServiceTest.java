@@ -199,13 +199,15 @@ class CompileServiceTest {
 
   /**
    * A nested class is named as source writes it, and found by its name either way; the declaration index and the
-   * top-level classes still go by binary names.
+   * top-level classes still go by binary names. The classes for completion include nested ones the source names, except
+   * private ones.
    */
   @Test
   void theSymbolIndexNamesNestedClassesAsSourceWritesThem() throws Exception {
     Path shelf = src.resolve("lib/Shelf.groovy");
     Files.createDirectories(shelf.getParent());
-    Files.writeString(shelf, "package lib\nclass Shelf {\n  static class Outer {\n    static class In {}\n  }\n}\n");
+    Files.writeString(shelf, "package lib\nclass Shelf {\n  static class Outer {\n    static class In {}\n  }\n  private static class Hid {}\n"
+        + "  def r = new Runnable() { void run() {} }\n}\n");
     Workspace workspace = workspace();
     service.setWorkspace(workspace);
     workspace.indexSymbols().get(60, TimeUnit.SECONDS);
@@ -216,7 +218,9 @@ class CompileServiceTest {
     assertEquals(List.of("lib/Shelf.groovy CLASS lib.Shelf.Outer.In"), found("Outer$In"));
     assertEquals(shelf, workspace.declarations().fileOf("lib.Shelf$Outer$In", List.of(src)));
     assertEquals(List.of(), workspace.declarations().classesNamed("In", List.of(src)), "not a top-level class");
-    assertEquals(List.of("lib.Shelf"), workspace.symbols().types(List.of(src)).stream().map(symbol -> symbol.name).collect(Collectors.toList()));
+    assertEquals(List.of("lib.Shelf lib.Shelf", "lib.Shelf.Outer lib.Shelf$Outer", "lib.Shelf.Outer.In lib.Shelf$Outer$In"),
+        workspace.symbols().types(List.of(src)).stream().map(symbol -> symbol.name + " " + symbol.binaryName).collect(Collectors.toList()),
+        "nested classes too, but no private or anonymous one");
   }
 
   /**

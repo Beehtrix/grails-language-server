@@ -587,6 +587,13 @@ class ProtocolTest {
     SignatureHelp help = server.getTextDocumentService().signatureHelp(new SignatureHelpParams(new TextDocumentIdentifier(other), new Position(2, 21))).get(30, TimeUnit.SECONDS);
     assertEquals("public int count(String what)", help.getSignatures().get(0).getLabel());
     assertEquals(0, help.getActiveParameter());
+
+    String nested = root.resolve("src/C.groovy").toUri().toString();
+    server.getTextDocumentService().didOpen(new DidOpenTextDocumentParams(new TextDocumentItem(nested, "groovy", 1,
+        "class C {\n  static class Inner {}\n}\nclass D {\n  def run() {\n    Inn\n  }\n}\n")));
+    CompletionItem inner = server.getTextDocumentService().completion(new CompletionParams(new TextDocumentIdentifier(nested), new Position(5, 7)))
+        .get(30, TimeUnit.SECONDS).getRight().getItems().stream().filter(item -> item.getLabel().equals("C.Inner")).findFirst().orElseThrow();
+    assertEquals("Inner", inner.getFilterText(), "what is typed matches the simple name");
   }
 
   /**

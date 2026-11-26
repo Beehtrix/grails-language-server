@@ -20,8 +20,14 @@ public final class Completion {
   public final List<TextEdit> additionalEdits;
   /** Key for {@link Analyzer#resolveCompletion}, or -1 when there is nothing to resolve. */
   public final int id;
+  /** Text the client matches what is typed against instead of the label, or null: {@code Entry} for {@code Map.Entry}. */
+  public final String filterText;
 
   public Completion(String label, Kind kind, String detail, String sortText, Range replace, List<TextEdit> additionalEdits, int id) {
+    this(label, kind, detail, sortText, replace, additionalEdits, id, null);
+  }
+
+  public Completion(String label, Kind kind, String detail, String sortText, Range replace, List<TextEdit> additionalEdits, int id, String filterText) {
     this.label = label;
     this.kind = kind;
     this.detail = detail;
@@ -29,6 +35,7 @@ public final class Completion {
     this.replace = replace;
     this.additionalEdits = List.copyOf(additionalEdits);
     this.id = id;
+    this.filterText = filterText;
   }
 
   @Override

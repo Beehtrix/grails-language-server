@@ -567,6 +567,7 @@ public class GrailsLanguageServer implements LanguageServer, LanguageClientAware
       item.setKind(completionKind(completion.kind));
       item.setDetail(completion.detail);
       item.setSortText(completion.sortText);
+      item.setFilterText(completion.filterText);
       if (completion.replace != null) {
         item.setTextEdit(Either.forLeft(new TextEdit(range(completion.replace), completion.label)));
       }

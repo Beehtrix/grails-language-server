@@ -51,6 +51,8 @@ import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.BlockStatement;
 import org.codehaus.groovy.ast.stmt.Statement;
 
+import groovyjarjarasm.asm.Opcodes;
+
 import io.github.vdassios.grailsls.api.Completion;
 import io.github.vdassios.grailsls.api.CompletionDetail;
 import io.github.vdassios.grailsls.api.CompletionList;
@@ -611,20 +613,25 @@ public final class Completions {
 
   /**
    * Classes of the compile, then of the project ({@link SourceLookup#types()}, read only here: after a dot none are
-   * needed), whose simple name starts with the prefix; with an import when needed.
+   * needed), whose simple name starts with the prefix; with an import when needed. A nested class is offered as source
+   * writes it ({@link #classItem}), unless it is private and the position is outside its top-level class. Anonymous,
+   * local and generated classes are left out.
    */
   private void types(ASTNode offsetNode, String prefix, Set<String> names) {
     ModuleNode module = (ModuleNode) GroovyASTUtils.getEnclosingNodeOfType(offsetNode, ModuleNode.class, ast);
     Seen seen = new Seen(module);
     Range importAt = importPosition(module);
+    String topLevel = within == null ? null : GroovyASTUtils.topLevel(within).getName();
     for (ClassNode type : ast.getClassNodes()) {
       if (!roomFor(names)) {
         return;
       }
-      String simpleName = type.getNameWithoutPackage();
-      if (simpleName.startsWith(prefix) && simpleName.indexOf('$') < 0 && names.add(type.getName())) {
-        items.add(new Completion(simpleName, kind(type), type.getPackageName(), null, null, importEdits(type.getName(), type.getPackageName(), seen, importAt),
-            remember(type)));
+      String binary = type.getName();
+      String simpleName = simpleName(binary);
+      boolean reached = type.getOuterClass() == null || !Modifier.isPrivate(type.getModifiers()) || binary.startsWith(topLevel + "$");
+      if (simpleName.startsWith(prefix) && simpleName.indexOf('$') < 0 && reached && (type.getModifiers() & Opcodes.ACC_SYNTHETIC) == 0
+          && names.add(binary)) {
+        items.add(classItem(binary, kind(type), seen, importAt, remember(type)));
       }
     }
     if (sources == null) {
@@ -634,13 +641,46 @@ public final class Completions {
       if (!roomFor(names)) {
         return;
       }
-      int dot = type.name.lastIndexOf('.');
-      if (type.name.startsWith(prefix, dot + 1) && names.add(type.name)) {
-        String packageName = dot < 0 ? "" : type.name.substring(0, dot);
+      if (simpleName(type.binaryName).startsWith(prefix) && names.add(type.binaryName)) {
         Completion.Kind kind = type.kind == Symbol.Kind.INTERFACE ? Completion.Kind.INTERFACE : type.kind == Symbol.Kind.ENUM ? Completion.Kind.ENUM : Completion.Kind.CLASS;
-        items.add(new Completion(type.name.substring(dot + 1), kind, packageName, null, null, importEdits(type.name, packageName, seen, importAt), -1));
+        items.add(classItem(type.binaryName, kind, seen, importAt, -1));
       }
     }
+  }
+
+  /**
+   * The simple name of a class by its binary name ({@code In} for {@code p.Outer$In}); one with a {@code $} for a class
+   * the source does not name: anonymous ({@code A$1}), local ({@code A$1Local}) or a closure's.
+   */
+  private static String simpleName(String binary) {
+    String name = GroovyNodeToStringUtils.sourceName(binary);
+    return name.substring(name.lastIndexOf('.') + 1);
+  }
+
+  /**
+   * A class, by its binary name, as the code at the position names it. A nested class is named after the innermost
+   * class enclosing the position that also encloses it ({@code In} in {@code Outer}, {@code Outer.In} elsewhere), which
+   * then needs no import; by its simple name when the file imports it; else after its package, with the import of its
+   * top-level class, as a top-level class gets its own. The client matches what is typed against the simple name.
+   */
+  private Completion classItem(String binary, Completion.Kind kind, Seen seen, Range importAt, int id) {
+    String name = GroovyNodeToStringUtils.sourceName(binary);
+    int dot = binary.lastIndexOf('.');
+    String packageName = dot < 0 ? "" : binary.substring(0, dot);
+    int nested = binary.indexOf('$', dot + 1);
+    String filterText = nested < 0 ? null : simpleName(binary);
+    for (ClassNode site = within; nested >= 0 && site != null; site = site.getOuterClass()) {
+      String outer = GroovyNodeToStringUtils.sourceName(site.getName()) + ".";
+      if (name.startsWith(outer)) {
+        String label = name.substring(outer.length());
+        return new Completion(label, kind, packageName, null, null, List.of(), id, label.equals(filterText) ? null : filterText);
+      }
+    }
+    if (nested >= 0 && seen.imports(binary)) { // import p.Outer.In
+      return new Completion(filterText, kind, packageName, null, null, List.of(), id, null);
+    }
+    String topLevel = nested < 0 ? binary : binary.substring(0, nested);
+    return new Completion(name.substring(dot + 1), kind, packageName, null, null, importEdits(topLevel, packageName, seen, importAt), id, filterText);
   }
 
   private boolean roomFor(Set<String> names) {
@@ -679,6 +719,11 @@ public final class Completions {
     /** Whether the file names a class of this package without adding an import; a class of the default package needs none. */
     boolean sees(String className, String classPackage) {
       return classPackage == null || classPackage.isEmpty() || packages.contains(classPackage) || classes.contains(className);
+    }
+
+    /** Whether the file imports this class by its own name, as an import's class names it: binary once resolved. */
+    boolean imports(String binary) {
+      return classes.contains(binary) || classes.contains(binary.replace('$', '.'));
     }
 
     /** {@link ModuleNode#getPackageName()} and a star import's package end with a dot. */

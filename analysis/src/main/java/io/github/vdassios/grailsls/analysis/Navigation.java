@@ -20,6 +20,7 @@
 package io.github.vdassios.grailsls.analysis;
 
 import java.io.File;
+import java.lang.reflect.Modifier;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -136,7 +137,7 @@ public final class Navigation {
         ClassNode type = (ClassNode) node;
         if (declared.contains(type)) { // not a type it extends or implements
           symbols.add(new Symbol(GroovyNodeToStringUtils.sourceName(type.getName()), type.getName(), kind(node), null, range,
-              !type.isScript() && !ANONYMOUS.matcher(type.getName()).find()));
+              !type.isScript() && !ANONYMOUS.matcher(type.getName()).find(), Modifier.isPrivate(type.getModifiers())));
         }
         continue;
       }

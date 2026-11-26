@@ -22,6 +22,8 @@ public final class Symbol {
    * other class and every member.
    */
   public final boolean named;
+  /** True for a class declared private, which only code in its top-level class may name. False for a member. */
+  public final boolean isPrivate;
 
   /** A member, or a top-level class, whose binary name is its name. */
   public Symbol(String name, Kind kind, String container, Range range) {
@@ -29,12 +31,17 @@ public final class Symbol {
   }
 
   public Symbol(String name, String binaryName, Kind kind, String container, Range range, boolean named) {
+    this(name, binaryName, kind, container, range, named, false);
+  }
+
+  public Symbol(String name, String binaryName, Kind kind, String container, Range range, boolean named, boolean isPrivate) {
     this.name = name;
     this.binaryName = binaryName;
     this.kind = kind;
     this.container = container;
     this.range = range;
     this.named = named;
+    this.isPrivate = isPrivate;
   }
 
   @Override

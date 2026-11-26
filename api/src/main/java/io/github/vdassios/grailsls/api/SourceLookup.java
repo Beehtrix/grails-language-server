@@ -13,8 +13,9 @@ public interface SourceLookup {
   String openText(String path);
 
   /**
-   * Top-level classes declared in the sources this lookup answers from, for completion of classes not imported yet
-   * ({@link Symbol#name} is the qualified name). May be incomplete while the server is still indexing.
+   * Classes declared in the sources this lookup answers from, for completion of classes not imported yet: top-level
+   * ones, and nested ones that are neither anonymous nor private ({@link Symbol#name} is the qualified name as source
+   * writes it, {@link Symbol#binaryName} the binary one). May be incomplete while the server is still indexing.
    */
   default List<Symbol> types() {
     return List.of();

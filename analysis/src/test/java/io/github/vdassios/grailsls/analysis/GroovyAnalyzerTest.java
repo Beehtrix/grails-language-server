@@ -1584,6 +1584,76 @@ class GroovyAnalyzerTest {
     assertTrue(labels(imports).containsAll(List.of("other", "other.Gadget")), labels(imports).toString());
   }
 
+  /** The item labelled {@code label}, as {@code label|filterText|detail|import edits}; null when none is offered. */
+  private static String item(CompletionList list, String label) {
+    return list.items.stream().filter(c -> c.label.equals(label)).findFirst()
+        .map(c -> c.label + "|" + c.filterText + "|" + c.detail + "|" + c.additionalEdits).orElse(null);
+  }
+
+  /**
+   * A nested class is offered by its simple name, written as source writes it: after its package, with the import of
+   * its top-level class; inside a class that encloses it, after that class; by its simple name once imported. Private
+   * nested classes of another class, anonymous classes, and a trait's generated helpers are left out.
+   */
+  @Test
+  void aNestedClassComesAsSourceWritesIt() throws IOException {
+    index.put("other.Shelf", write("src/other/Shelf.groovy",
+        "package other\nclass Shelf {\n  static class Outer {\n    static class In {}\n  }\n  private static class Priv {}\n  enum Kind { ONE }\n}\n"));
+    types.add(new Symbol("far.Box", "far.Box", Symbol.Kind.CLASS, null, new Range(1, 0, 1, 10), true));
+    types.add(new Symbol("far.Box.Lid", "far.Box$Lid", Symbol.Kind.CLASS, null, new Range(2, 0, 2, 10), true));
+    String path = tmp.resolve("src/app/A.groovy").toString();
+    String template = "package app\n%s\nclass A {\n  other.Shelf shelf\n  static class Own {\n    static class Deep {}\n  }\n  def run() {\n"
+        + "    def r = new Runnable() { void run() {} }\n    %s\n  }\n}\ntrait T {\n  def x() { 1 }\n}\n";
+    Map<String, String> found = new TreeMap<>();
+    String[][] cases = {
+      { "", "In", "Shelf.Outer.In" },
+      { "", "Kin", "Shelf.Kind" },
+      { "", "Dee", "Own.Deep" },
+      { "", "Lid", "Box.Lid" },
+      { "import other.Shelf.Outer", "Out", "Outer" },
+      { "import far.Box.Lid", "Li", "Lid" },
+    };
+    for (String[] c : cases) {
+      found.put(c[1], item(complete(path, String.format(template, c[0], c[1]), 9, 4 + c[1].length()), c[2]));
+    }
+    Map<String, String> expected = new TreeMap<>();
+    expected.put("In", "Shelf.Outer.In|In|other|[2:1-2:1 import other.Shelf\n]");
+    expected.put("Kin", "Shelf.Kind|Kind|other|[2:1-2:1 import other.Shelf\n]");
+    expected.put("Dee", "Own.Deep|Deep|app|[]");
+    expected.put("Lid", "Box.Lid|Lid|far|[2:1-2:1 import far.Box\n]");
+    expected.put("Out", "Outer|null|other|[]");
+    expected.put("Li", "Lid|null|far|[]");
+    assertEquals(expected, found);
+    assertEquals(Completion.Kind.ENUM, complete(path, String.format(template, "", "Kin"), 9, 7).items.stream()
+        .filter(c -> c.label.equals("Shelf.Kind")).findFirst().orElseThrow().kind);
+
+    for (String prefix : List.of("Pri", "Hel", "A", "T")) {
+      List<String> labels = labels(complete(path, String.format(template, "", prefix), 9, 4 + prefix.length()));
+      assertFalse(labels.stream().anyMatch(l -> l.contains("Priv") || l.contains("Helper") || l.contains("$")), prefix + ": " + labels);
+    }
+    String inShelf = "package other\nclass Shelf2 extends Shelf {\n  def run() {\n    Pri\n  }\n}\n";
+    assertFalse(labels(complete(tmp.resolve("src/other/Shelf2.groovy").toString(), inShelf, 3, 7)).contains("Shelf.Priv"),
+        "a subclass does not reach a private nested class");
+    String inPriv = "package other\nclass Shelf {\n  private static class Priv {}\n  def run() {\n    Pri\n  }\n}\n";
+    assertEquals("Priv|null|other|[]", item(complete(tmp.resolve("src/other/Shelf.groovy").toString(), inPriv, 4, 7), "Priv"),
+        "its own top-level class reaches it");
+  }
+
+  /** On an import line, a nested class of the project is named as Groovy imports it, below its package and its class. */
+  @Test
+  void importCompletionOffersTheProjectsNestedClasses() {
+    types.add(new Symbol("far.Box", "far.Box", Symbol.Kind.CLASS, null, new Range(1, 0, 1, 10), true));
+    types.add(new Symbol("far.Box.Lid", "far.Box$Lid", Symbol.Kind.ENUM, null, new Range(2, 0, 2, 10), true));
+    String path = tmp.resolve("src/app/A.groovy").toString();
+    String rest = "\nclass A {}\n";
+    assertEquals(List.of("far.Box", "far.Box.Lid"), labels(complete(path, "package app\nimport far." + rest, 1, 11)), "far.Box is no package");
+    assertEquals(List.of("far.Box.Lid"), labels(complete(path, "package app\nimport far.Box." + rest, 1, 15)));
+    CompletionList bySimpleName = complete(path, "package app\nimport Li" + rest, 1, 9);
+    assertEquals(List.of("far.Box.Lid"), labels(bySimpleName));
+    assertEquals(Completion.Kind.ENUM, bySimpleName.items.get(0).kind);
+    assertEquals(List.of("far", "far.Box", "far.Box.Lid"), labels(complete(path, "package app\nimport fa" + rest, 1, 9)), "one package");
+  }
+
   /** The import edit of each class whose name starts with {@code Gad} at a position, by qualified name. */
   private Map<String, String> importEdits(String path, String text, int line, int column) {
     Map<String, String> edits = new TreeMap<>();
