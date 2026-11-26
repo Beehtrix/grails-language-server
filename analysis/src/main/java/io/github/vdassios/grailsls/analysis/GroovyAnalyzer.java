@@ -544,7 +544,8 @@ public final class GroovyAnalyzer implements Analyzer {
         return found.list();
       }
     }
-    return imported.names(request.lookup, line, column);
+    Kept parsed = lastParsed.get(request.path);
+    return imported.names(request.lookup, parsed == null ? null : parsed.unit.getClassLoader(), line, column);
   }
 
   @Override

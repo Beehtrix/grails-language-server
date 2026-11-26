@@ -1,5 +1,6 @@
 package io.github.vdassios.grailsls.analysis;
 
+import java.lang.reflect.Modifier;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -64,8 +65,11 @@ final class Imports {
     return name.substring(name.lastIndexOf('.') + 1);
   }
 
-  /** Packages and classes continuing the name, replacing it from its start to the position. */
-  CompletionList names(SourceLookup lookup, int line, int column) {
+  /**
+   * Packages and classes continuing the name, replacing it from its start to the position. After a class of the jars
+   * or the JDK, its public nested classes, loaded through {@code loader} (the compile's, or null for none).
+   */
+  CompletionList names(SourceLookup lookup, ClassLoader loader, int line, int column) {
     String parent = qualifier();
     String part = last();
     String prefix = parent.isEmpty() ? "" : parent + ".";
@@ -97,6 +101,13 @@ final class Imports {
           classes.add(new Completion(className, Completion.Kind.CLASS, null, className.substring(prefix.length()), replace, List.of(), -1));
         }
       }
+      for (Class<?> nested : nestedClasses(lookup, loader, parent)) {
+        String className = prefix + nested.getSimpleName();
+        if (className.startsWith(prefix + part) && seen.add(className)) {
+          classes.add(new Completion(className, nested.isInterface() ? Completion.Kind.INTERFACE : nested.isEnum() ? Completion.Kind.ENUM : Completion.Kind.CLASS,
+              null, nested.getSimpleName(), replace, List.of(), -1));
+        }
+      }
     }
     List<Completion> items = new ArrayList<>();
     for (String found : packages) {
@@ -106,6 +117,28 @@ final class Imports {
     }
     items.addAll(classes);
     return items.size() > MAX_ITEMS ? new CompletionList(items.subList(0, MAX_ITEMS), true) : new CompletionList(items, false);
+  }
+
+  /**
+   * The public nested classes of a top-level class of the jars or the JDK ({@code java.util.Map.Entry} of
+   * {@code java.util.Map}), as Java code anywhere may name them; none when the name is no such class.
+   */
+  private static List<Class<?>> nestedClasses(SourceLookup lookup, ClassLoader loader, String className) {
+    int dot = className.lastIndexOf('.');
+    List<Class<?>> nested = new ArrayList<>();
+    if (loader == null || dot < 0 || !lookup.classpathClasses(className.substring(0, dot)).contains(className)) {
+      return nested;
+    }
+    try {
+      for (Class<?> declared : Class.forName(className, false, loader).getDeclaredClasses()) {
+        if (Modifier.isPublic(declared.getModifiers()) && !declared.isSynthetic()) {
+          nested.add(declared);
+        }
+      }
+    } catch (ClassNotFoundException | LinkageError | SecurityException e) {
+      // not on the compile's class path after all, or it does not link: nothing to offer
+    }
+    return nested;
   }
 
   /** The class of a static import of the compile named {@code className}, as resolved; null when it imports none. */

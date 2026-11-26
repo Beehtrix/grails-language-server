@@ -1713,6 +1713,24 @@ class GroovyAnalyzerTest {
     assertEquals(expected, found);
   }
 
+  /** After a class of the jars or the JDK, its public nested classes; the others no code outside its package may import. */
+  @Test
+  void importCompletionOffersThePublicNestedClassesOfAJarsClass() {
+    jarClasses.put("java.util", List.of("java.util.Collections", "java.util.Map"));
+    jarClasses.put("java.lang", List.of("java.lang.Thread"));
+    String path = tmp.resolve("src/app/A.groovy").toString();
+    String rest = "\nimport java.io.File\nclass A {}\n";
+    compile(path, "package app" + rest); // a line being typed does not parse: the class loader is the last parse's
+    CompletionList entry = complete(path, "package app\nimport java.util.Map." + rest, 1, 21);
+    assertEquals(List.of("java.util.Map.Entry"), labels(entry));
+    assertEquals(Completion.Kind.INTERFACE, entry.items.get(0).kind);
+    CompletionList state = complete(path, "package app\nimport java.lang.Thread.St" + rest, 1, 26);
+    assertEquals(List.of("java.lang.Thread.State"), labels(state));
+    assertEquals(Completion.Kind.ENUM, state.items.get(0).kind);
+    assertEquals(List.of(), labels(complete(path, "package app\nimport java.util.Collections." + rest, 1, 29)), "all private or package-private");
+    assertEquals(List.of(), labels(complete(path, "package app\nimport java.util.Lost." + rest, 1, 22)), "no class of the jars");
+  }
+
   /**
    * The name on an import line is read from the text: it does not parse after a dot, and a star import has no type.
    * The line after it is another import, the case where Groovy 2.5 gives an import node the next one's position.
