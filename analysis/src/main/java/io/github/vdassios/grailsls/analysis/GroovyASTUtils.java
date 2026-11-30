@@ -19,11 +19,15 @@
 ////////////////////////////////////////////////////////////////////////////////
 package io.github.vdassios.grailsls.analysis;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -572,10 +576,103 @@ public class GroovyASTUtils {
         return !self.equals(otherSelf) && StaticTypeCheckingSupport.implementsInterfaceOrIsSubclassOf(self, otherSelf);
     }
 
-    /** Reaches {@code findDGMMethodsForClassNode}, which is protected on Groovy 2.5 and public later. */
+    /**
+     * Every Groovy extension method that a receiver of a type has, by any name, as the static type checker finds them by
+     * one ({@link #extensionMethods(ClassNode, String, boolean, List, ASTNodeVisitor)}): the static ones for a class name,
+     * the others for an instance, each without its first parameter. In the type checker's order: those of the type, of its
+     * interfaces, of a super type of an array, of its superclass, and of {@code Object} last. Overloads, and those for a
+     * nearer type, are all kept, as are those one of the type's own methods has.
+     */
+    public static List<MethodNode> extensionMethods(ClassNode type, boolean statics, ASTNodeVisitor astVisitor) {
+        ClassLoader loader = astVisitor.getClassLoader();
+        if (loader == null) {
+            return Collections.emptyList();
+        }
+        // the extension modules come from the class path, so the project's loader, which outlives the compile's own,
+        // finds the same ones, and the type checker's cache builds their map once
+        Map<String, List<MethodNode>> all = Extensions.all(loader.getParent() == null ? loader : loader.getParent());
+        List<MethodNode> found = new ArrayList<>();
+        if (!all.isEmpty()) {
+            extensionMethods(type, statics, all, new HashSet<>(), found);
+        }
+        return found;
+    }
+
+    /** The walk of Groovy's {@code findDGMMethodsForClassNode}, for every name. */
+    private static void extensionMethods(ClassNode type, boolean statics, Map<String, List<MethodNode>> all, Set<String> seen, List<MethodNode> found) {
+        if (type == null || !seen.add(type.getName())) {
+            return;
+        }
+        for (MethodNode method : all.getOrDefault(type.getName(), Collections.emptyList())) {
+            if (method instanceof ExtensionMethodNode && ((ExtensionMethodNode) method).isStaticExtension() == statics) {
+                found.add(method);
+            }
+        }
+        for (ClassNode face : members(type::getInterfaces, new ClassNode[0])) {
+            extensionMethods(face, statics, all, seen, found);
+        }
+        if (type.isArray()) {
+            ClassNode component = type.getComponentType();
+            if (!component.equals(ClassHelper.OBJECT_TYPE) && !ClassHelper.isPrimitiveType(component)) {
+                ClassNode superClass = component.isInterface() ? ClassHelper.OBJECT_TYPE : members(component::getSuperClass, null);
+                extensionMethods(superClass == null ? null : superClass.makeArray(), statics, all, seen, found);
+            }
+        }
+        ClassNode superClass = members(type::getSuperClass, null);
+        extensionMethods(superClass != null || type.equals(ClassHelper.OBJECT_TYPE) ? superClass : ClassHelper.OBJECT_TYPE, statics, all, seen, found);
+    }
+
+    /** Reaches {@code findDGMMethodsForClassNode}, which is protected on Groovy 2.5 and public later, and its cache. */
     private abstract static class Extensions extends StaticTypeCheckingSupport {
+        /** The type checker's cache of extension methods by class loader, and its lookup; null when not found. */
+        private static final Object CACHE;
+        private static final Method READ;
+
+        static {
+            Object cache = null;
+            Method read = null;
+            try {
+                Field field = StaticTypeCheckingSupport.class.getDeclaredField("EXTENSION_METHOD_CACHE");
+                field.setAccessible(true);
+                cache = field.get(null);
+                // Groovy 4 and later declare get in a superclass
+                for (Class<?> type = cache.getClass(); type != null && read == null; type = type.getSuperclass()) {
+                    for (Method method : type.getDeclaredMethods()) {
+                        if ((method.getName().equals("get") || method.getName().equals("getExtensionMethods"))
+                                && Arrays.equals(method.getParameterTypes(), new Class<?>[] { ClassLoader.class })) {
+                            method.setAccessible(true);
+                            read = method;
+                        }
+                    }
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                read = null;
+            }
+            CACHE = cache;
+            READ = read;
+        }
+
         static Set<MethodNode> find(ClassLoader loader, ClassNode type, String name) {
             return findDGMMethodsForClassNode(loader, type, name);
+        }
+
+        /**
+         * The extension methods of a class loader's class path, by the name of the type each is for, from the type checker's
+         * cache, which builds it once per loader; empty when it can't be read. Groovy has no public way to list them, so
+         * it's read by reflection: the field is a private class's with {@code getExtensionMethods} on Groovy 2.5, and an
+         * {@code ExtensionMethodCache} with {@code get}, its own or inherited, later.
+         */
+        @SuppressWarnings("unchecked")
+        static Map<String, List<MethodNode>> all(ClassLoader loader) {
+            if (READ == null) {
+                return Collections.emptyMap();
+            }
+            try {
+                Object all = READ.invoke(CACHE, loader);
+                return all instanceof Map ? (Map<String, List<MethodNode>>) all : Collections.emptyMap();
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                return Collections.emptyMap();
+            }
         }
     }
 

@@ -1274,6 +1274,68 @@ class GroovyAnalyzerTest {
     }
   }
 
+  /**
+   * After a dot, completion offers the Groovy extension methods that apply to the receiver, as the call writes them: those
+   * of {@code DefaultGroovyMethods} and of the extension modules on the class path, the project's own included. They
+   * sort after the type's own members, and a name the type has stays its own member. A class name gets the static ones.
+   */
+  @Test
+  void completionOffersGroovyExtensionMethods() throws Exception {
+    String extension = write("lib/lib/Twice.groovy", "package lib\n\nclass Twice {\n  static int twice(Integer self) { self * 2 }\n}\n");
+    Path classes = tmp.resolve("classes");
+    org.codehaus.groovy.control.CompilerConfiguration config = new org.codehaus.groovy.control.CompilerConfiguration();
+    config.setTargetDirectory(classes.toFile());
+    org.codehaus.groovy.control.CompilationUnit compiled = new org.codehaus.groovy.control.CompilationUnit(config);
+    compiled.addSource(new java.io.File(extension));
+    compiled.compile();
+    Path module = classes.resolve("META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule");
+    Files.createDirectories(module.getParent());
+    Files.writeString(module, "moduleName=twice\nmoduleVersion=1.0\nextensionClasses=lib.Twice\n");
+
+    try (java.net.URLClassLoader loader = new java.net.URLClassLoader(new URL[] { classes.toUri().toURL() }, getClass().getClassLoader())) {
+      GroovyAnalyzer built = new GroovyAnalyzer(loader);
+      try {
+        String path = tmp.resolve("src/A.groovy").toString();
+        String body = "class A {\n  def run(List<Integer> nums, String s, int x, int[] arr) {\n    TYPED\n  }\n}\n";
+        for (String annotation : List.of("", "@groovy.transform.CompileStatic ")) {
+          String where = annotation.isEmpty() ? "dynamic" : "static";
+          Function<String, CompletionList> complete = typed -> {
+            String text = annotation + body.replace("TYPED", typed);
+            built.compile(new CompileRequest(path, text, lookup, () -> false));
+            return built.completion(new CompileRequest(path, text, lookup, () -> false), 2, 4 + typed.length());
+          };
+          List<Completion> ta = complete.apply("nums.ta").items;
+          assertTrue(ta.stream().map(item -> item.label).collect(Collectors.toList()).containsAll(List.of("take", "takeWhile", "tail")), where);
+          Completion take = ta.stream().filter(item -> item.label.equals("take")).findFirst().orElseThrow();
+          assertEquals("~take", take.sortText, where);
+          String detail = built.resolveCompletion(path, take.id).detail;
+          assertTrue(detail.matches("public <T> List<T> take\\(int \\w+\\)"), where + ": " + detail);
+
+          List<String> all = labels(complete.apply("nums."));
+          assertTrue(all.containsAll(List.of("each", "collect", "inject", "take")), where + ": " + all);
+          assertEquals(1, all.stream().filter("size"::equals).count(), where + ": size once: " + all);
+          assertTrue(all.indexOf("size") < all.indexOf("take"), where + ": the type's own members first: " + all);
+
+          CompletionList size = complete.apply("nums.si");
+          Completion own = size.items.stream().filter(item -> item.label.equals("size")).findFirst().orElseThrow();
+          assertNull(own.sortText, where);
+          assertEquals("public int size()", built.resolveCompletion(path, own.id).detail, where);
+
+          assertTrue(labels(complete.apply("nums.metaC")).contains("metaClass"), where + ": an extension getter as a property");
+          assertEquals(List.of("size"), labels(complete.apply("s.siz")), where);
+          assertTrue(labels(complete.apply("x.ti")).contains("times"), where + ": a primitive gets its boxed type's");
+          assertTrue(labels(complete.apply("arr.ea")).contains("each"), where + ": an array");
+          assertEquals(List.of("twice"), labels(complete.apply("x.twi")), where + ": the project's extension module");
+          assertEquals(List.of(), labels(complete.apply("nums.twi")), where + ": not for another type");
+          assertTrue(labels(complete.apply("Thread.st")).contains("start"), where + ": a static extension after a class name");
+          assertFalse(labels(complete.apply("Thread.")).contains("each"), where + ": no instance extension after a class name");
+        }
+      } finally {
+        built.close();
+      }
+    }
+  }
+
   @Test
   void symbolsAreTheDocumentsDeclarationsOnly() throws IOException {
     String other = write("src/Other.groovy", "class Other { String x }\n");

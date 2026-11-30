@@ -431,7 +431,30 @@ public final class Completions {
       if ((receiver instanceof ClassExpression || implicitThis) && Gorm.isDomain(type)) {
         finders(type, prefix);
       }
-      members(type, receiver instanceof ClassExpression, prefix, new HashSet<>());
+      Set<String> names = new HashSet<>();
+      members(type, receiver instanceof ClassExpression, prefix, names);
+      // a call without a receiver (implicitThis, unless the receiver is that call: afterDot) is a name in scope
+      if (!implicitThis || expression == receiver) {
+        extensions(type, receiver instanceof ClassExpression, prefix, names);
+      }
+    }
+  }
+
+  /**
+   * Groovy's extension methods that a receiver of a type has ({@link GroovyASTUtils#extensionMethods}), after its own
+   * members, which keep their names; getters also as properties, as {@link #members} offers them. Sorted after the
+   * type's own members, and each name once, for its nearest type.
+   */
+  private void extensions(ClassNode type, boolean statics, String prefix, Set<String> names) {
+    List<MethodNode> methods = GroovyASTUtils.extensionMethods(type, statics, ast);
+    for (MethodNode method : methods) {
+      String property = propertyOf(method);
+      if (property != null) {
+        add(property, Completion.Kind.FIELD, method, prefix, names, "~" + property);
+      }
+    }
+    for (MethodNode method : methods) {
+      add(method.getName(), Completion.Kind.METHOD, method, prefix, names, "~" + method.getName());
     }
   }
 
@@ -610,10 +633,14 @@ public final class Completions {
   }
 
   private void add(String name, Completion.Kind kind, ASTNode declaration, String prefix, Set<String> names) {
+    add(name, kind, declaration, prefix, names, null);
+  }
+
+  private void add(String name, Completion.Kind kind, ASTNode declaration, String prefix, Set<String> names, String sortText) {
     if (!name.startsWith(prefix) || name.indexOf('$') >= 0 || !names.add(name)) {
       return;
     }
-    items.add(new Completion(name, kind, null, null, null, List.of(), declaration == null ? -1 : remember(declaration)));
+    items.add(new Completion(name, kind, null, sortText, null, List.of(), declaration == null ? -1 : remember(declaration)));
   }
 
   private int remember(Object declaration) {
