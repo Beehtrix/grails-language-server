@@ -258,6 +258,8 @@ You call a Groovy extension method, such as `take` on a `List`, without its firs
 
 Completion after a dot offers the extension methods that apply to the receiver, such as `each`, `collect`, and `inject` after `list.`, and `times` after an `int`. After a class name, it offers the static ones, such as `start` after `Thread.`. They come from Groovy, from the extension modules in your dependencies, and from your project's own extension classes. They sort after the type's own members. When the type has a member of the same name, such as `size` on a `List`, completion offers that member instead. An extension getter, such as `getMetaClass`, is also offered as a property, `metaClass`.
 
+Completion of a name without a receiver, such as `prin`, also offers the extension methods of the class that you are in, such as `println`. They sort after the names in scope. In GSP page code, a call without a receiver is a tag, so completion offers no extension methods there.
+
 ### Groovy properties
 
 A Groovy class in a jar keeps no record of its properties. Groovy compiles each property to a private field and the getter and setter that it generates. The server shows that field as the property, as it shows a property from your sources. For example, hover on `SqlTypeMapper.VARCHAR_SIZE` shows `static final String VARCHAR_SIZE`, completion offers `VARCHAR_SIZE`, and go to definition takes you to the property in the sources jar. Groovy marks the accessors that it generates, so a private field with accessors that the class declares still shows as a field.
