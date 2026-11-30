@@ -1037,6 +1037,46 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * From Groovy 4, static compilation makes a property read through a class or another object a call to its getter,
+   * and a write a call to its setter. The class compiled from source has neither yet: the type checker makes one, with
+   * no position. Hover and definition show the property, as in dynamic code and on Groovy 2.5 and 3. A getter the
+   * class declares stays that getter.
+   */
+  @Test
+  void aPropertyReadInStaticCodeShowsTheProperty() {
+    String path = tmp.resolve("A.groovy").toString();
+    String text = "class A {\n  static int COUNT = 1\n  int plain\n  boolean flag\n  String label\n  String getLabel() { label }\n}\n"
+        + "class Sub extends A {}\n@groovy.transform.CompileStatic\nclass B {\n  def run(A a, Sub s) {\n"
+        + "    A.COUNT + a.plain + s.plain\n    boolean f = a.flag\n    String l = a.label\n    A.COUNT = 2\n    a.plain = 3\n  }\n}\n";
+    assertEquals(List.of(), errors(compile(path, text)));
+    Map<String, int[]> at = new java.util.LinkedHashMap<>();
+    at.put("A.COUNT", new int[] { 11, 8 });
+    at.put("a.plain", new int[] { 11, 17 });
+    at.put("s.plain, a subclass", new int[] { 11, 27 });
+    at.put("a.flag", new int[] { 12, 19 });
+    at.put("a.label, with a declared getter", new int[] { 13, 18 });
+    at.put("A.COUNT = 2", new int[] { 14, 8 });
+    at.put("a.plain = 3", new int[] { 15, 7 });
+    Map<String, String> found = new java.util.LinkedHashMap<>();
+    for (Map.Entry<String, int[]> e : at.entrySet()) {
+      String hover = analyzer.hover(path, e.getValue()[0], e.getValue()[1]);
+      Location definition = analyzer.definition(path, e.getValue()[0], e.getValue()[1]);
+      found.put(e.getKey(), (hover == null ? null : hover.split("\n")[1]) + " @" + (definition == null ? null : definition.range.startLine));
+    }
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("A.COUNT", "static int COUNT @1");
+    expected.put("a.plain", "int plain @2");
+    expected.put("s.plain, a subclass", "int plain @2");
+    expected.put("a.flag", "boolean flag @3");
+    // Groovy 2.5 and 3 keep the property read, so it shows the property
+    expected.put("a.label, with a declared getter", groovy.lang.GroovySystem.getVersion().matches("[23]\\..*") ? "String label @4"
+        : "public String getLabel() @5");
+    expected.put("A.COUNT = 2", "static int COUNT @1");
+    expected.put("a.plain = 3", "int plain @2");
+    assertEquals(expected, found);
+  }
+
+  /**
    * Groovy 2.5 parses {@code this} to one shared node, also used by the {@code previous()} and {@code next()} it
    * generates for every enum (and, in a Grails controller, by every implicit-this call in an action). Its parent in
    * the node lookup is wherever it was visited last: here the enum after the class.

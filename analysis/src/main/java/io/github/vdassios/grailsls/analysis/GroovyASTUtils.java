@@ -150,6 +150,10 @@ public class GroovyASTUtils {
         } else if (node instanceof ConstantExpression && parentNode != null) {
             if (parentNode instanceof MethodCallExpression) {
                 MethodCallExpression methodCallExpression = (MethodCallExpression) parentNode;
+                PropertyNode accessed = methodCallExpression.getMethod() == node ? accessedProperty(methodCallExpression) : null;
+                if (accessed != null) {
+                    return accessed;
+                }
                 return GroovyASTUtils.getMethodFromCallExpression(methodCallExpression, astVisitor);
             } else if (parentNode instanceof PropertyExpression) {
                 PropertyExpression propertyExpression = (PropertyExpression) parentNode;
@@ -170,6 +174,32 @@ public class GroovyASTUtils {
             return node;
         }
         return null;
+    }
+
+    /**
+     * The property that a call stands for, or null. From Groovy 4, static compilation makes a read of a property through
+     * a class or another object, {@code A.COUNT}, a call to its getter, {@code A.getCOUNT()}, and a write a call to its
+     * setter. A class compiled from source has neither accessor yet, so the type checker makes one: synthetic, with no
+     * code, and not in its class. A getter the class declares, and a class file's, are in their class.
+     */
+    private static PropertyNode accessedProperty(MethodCallExpression call) {
+        Object target = call.getNodeMetaData(StaticTypesMarker.DIRECT_METHOD_CALL_TARGET);
+        MethodNode accessor = target instanceof MethodNode ? (MethodNode) target : call.getMethodTarget();
+        ClassNode declaring = accessor == null ? null : accessor.getDeclaringClass();
+        if (declaring == null || !accessor.isSynthetic() || accessor.getCode() != null
+                || members(() -> declaring.getDeclaredMethods(accessor.getName()).contains(accessor), true)) {
+            return null;
+        }
+        String name = accessor.getName();
+        int prefix = name.startsWith("is") ? 2 : name.startsWith("get") || name.startsWith("set") ? 3 : -1;
+        if (prefix < 0 || name.length() == prefix) {
+            return null;
+        }
+        // getCOUNT for COUNT, getPlain for plain
+        String capitalized = name.substring(prefix);
+        PropertyNode property = declaring.getProperty(capitalized);
+        return property != null ? property
+                : declaring.getProperty(Character.toLowerCase(capitalized.charAt(0)) + capitalized.substring(1));
     }
 
     /**
