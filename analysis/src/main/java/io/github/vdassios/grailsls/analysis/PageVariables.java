@@ -14,9 +14,7 @@ import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.FieldNode;
 import org.codehaus.groovy.ast.GenericsType;
-import org.codehaus.groovy.ast.ImportNode;
 import org.codehaus.groovy.ast.MethodNode;
-import org.codehaus.groovy.ast.ModuleNode;
 import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.PropertyNode;
 import org.codehaus.groovy.ast.Variable;
@@ -241,7 +239,7 @@ final class PageVariables {
       type = declaredType(((VariableExpression) value).getName(), model);
     }
     // in a page, classes are named as imported there: left to the page's compile
-    return type == null || model.controller == null ? null : name(type, model.controller.getModule(), resolves);
+    return type == null || model.controller == null ? null : name(type, model.controller, resolves);
   }
 
   /**
@@ -318,54 +316,33 @@ final class PageVariables {
     return qualified + "<" + String.join(", ", arguments) + ">";
   }
 
-  private static final List<String> DEFAULT_PACKAGES = List.of("java.lang.", "java.util.", "java.io.", "java.net.", "groovy.lang.", "groovy.util.");
-
   /**
-   * A type as written in a controller, qualified as Groovy would resolve it there (imports, its package, star imports,
-   * Groovy's default imports), with its type arguments; null when a name does not resolve in the page's module.
+   * A type as written in a controller, qualified as Groovy would resolve it there ({@link Completions#candidates}) and
+   * written as source writes it, with its type arguments; null when a name does not resolve in the page's module.
    */
-  private static String name(ClassNode type, ModuleNode module, Predicate<String> resolves) {
+  private static String name(ClassNode type, ClassNode controller, Predicate<String> resolves) {
     if (ClassHelper.isPrimitiveType(type)) {
       return type.getName();
     }
     if (type.isArray()) {
-      String component = name(type.getComponentType(), module, resolves);
+      String component = name(type.getComponentType(), controller, resolves);
       return component == null ? null : component + "[]";
     }
-    String qualified = qualify(type.getName(), module, resolves);
+    String binary = Completions.candidates(type.getName(), controller.getModule(), controller).stream().filter(resolves).findFirst().orElse(null);
+    String qualified = binary == null ? null : GroovyNodeToStringUtils.sourceName(binary);
     GenericsType[] generics = type.getGenericsTypes();
     if (qualified == null || generics == null || generics.length == 0) {
       return qualified;
     }
     List<String> arguments = new ArrayList<>();
     for (GenericsType generic : generics) {
-      String argument = generic.isWildcard() || generic.isPlaceholder() ? null : name(generic.getType(), module, resolves);
+      String argument = generic.isWildcard() || generic.isPlaceholder() ? null : name(generic.getType(), controller, resolves);
       if (argument == null) {
         return qualified;
       }
       arguments.add(argument);
     }
     return qualified + "<" + String.join(", ", arguments) + ">";
-  }
-
-  private static String qualify(String written, ModuleNode module, Predicate<String> resolves) {
-    List<String> candidates = new ArrayList<>();
-    if (written.contains(".") || module == null) {
-      candidates.add(written);
-    } else {
-      ImportNode imported = module.getImport(written);
-      if (imported != null) {
-        candidates.add(imported.getType().getName());
-      }
-      String packageName = module.getPackageName();
-      candidates.add(packageName == null ? written : (packageName.endsWith(".") ? packageName : packageName + ".") + written);
-      module.getStarImports().forEach(star -> candidates.add(star.getPackageName() + written));
-      DEFAULT_PACKAGES.forEach(prefix -> candidates.add(prefix + written));
-      if (written.equals("BigDecimal") || written.equals("BigInteger")) {
-        candidates.add("java.math." + written);
-      }
-    }
-    return candidates.stream().filter(resolves).findFirst().orElse(null);
   }
 
   // names

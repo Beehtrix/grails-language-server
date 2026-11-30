@@ -676,6 +676,42 @@ abstract class GspTest {
     assertTrue(labels(completion(shown, "<p>${upper.}</p>\n", "${upper.")).contains("toLowerCase"));
   }
 
+  /**
+   * A controller of a module the page's module cannot see is not compiled for the page: its model is typed from its
+   * parse alone, nested types too. Here the controller sits in a {@code grails-app} outside any source set, as another
+   * module's would be outside this module's.
+   */
+  @Test
+  void modelValuesOfAnotherModulesControllerAreTypedByItsParse() throws Exception {
+    Path controller = Path.of(Fixtures.built(app().fixture, app().jdkVariable).module(":support").projectDir, "grails-app/controllers/fixture/plain/PlainController.groovy");
+    Files.createDirectories(controller.getParent());
+    Files.writeString(controller, "package fixture.plain\n\nimport java.util.AbstractMap.SimpleImmutableEntry\n\nclass PlainController {\n    def index() {\n"
+        + "        Map.Entry<String, Integer> declared = null\n"
+        + "        render view: 'index', model: [entry: new AbstractMap.SimpleEntry('a', 1), imported: new SimpleImmutableEntry('b', 2), "
+        + "qualified: new java.util.AbstractMap.SimpleEntry('c', 3), declared: declared, text: 'x']\n    }\n}\n");
+    try {
+      workspace.close();
+      workspace = new Workspace(Fixtures.built(app().fixture, app().jdkVariable), AnalysisJar.extract(tmp), (show, message) -> reported.add(message));
+      workspace.index();
+      Path page = views.resolve("plain").resolve("index.gsp");
+      String text = "<p>${entry} ${imported} ${qualified} ${declared} ${text}</p>\n";
+      assertEquals(List.of(), hints(compile(page, text)));
+      Map<String, String> types = new TreeMap<>(Map.of("entry", "AbstractMap.SimpleEntry", "imported", "AbstractMap.SimpleImmutableEntry", "qualified", "AbstractMap.SimpleEntry", "declared", "Map.Entry<String, Integer>", "text", "String"));
+      Map<String, String> hovers = new TreeMap<>();
+      for (String name : types.keySet()) {
+        String hover = hoverAt(page, text, "${" + name + "}", 3);
+        hovers.put(name, hover == null ? null : hover.replaceAll("(?s).*```groovy\\n(.*?)\\n```.*", "$1"));
+      }
+      assertEquals(types.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue() + " " + e.getKey(), (a, b) -> a, TreeMap::new)), hovers);
+      assertTrue(labels(completion(page, "<p>${entry.}</p>\n", "${entry.")).contains("getKey"));
+    } finally {
+      Files.delete(controller);
+      for (Path dir = controller.getParent(); !dir.getFileName().toString().equals("support"); dir = dir.getParent()) {
+        Files.delete(dir);
+      }
+    }
+  }
+
   @Test
   void templatesTakeTheModelsTheirRendersGive() throws Exception {
     String c = app().controller;

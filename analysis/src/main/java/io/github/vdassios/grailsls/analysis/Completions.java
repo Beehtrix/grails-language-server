@@ -615,47 +615,60 @@ public final class Completions {
     return before.substring(start, end - 1);
   }
 
-  /**
-   * The class a written name names, looked up as Groovy resolves it: a class nested in the class completed in or one
-   * enclosing it, an import (aliased too), the file's package, its star imports, Groovy's default imports; then, for a
-   * qualified name, a package and a class at each dot. Each part after the first names a class nested in the one before.
-   * Null when none is found.
-   */
+  /** The class a written name names, looked up as Groovy resolves it ({@link #candidates}); null when none is found. */
   private ClassNode named(String written, ASTNode offsetNode) {
     if (written == null || written.isEmpty()) {
       return null;
     }
-    int dot = written.indexOf('.');
-    String first = dot < 0 ? written : written.substring(0, dot);
-    String rest = dot < 0 ? "" : written.substring(dot).replace('.', '$');
-    List<String> candidates = new ArrayList<>();
-    for (ClassNode enclosing = within; enclosing != null; enclosing = enclosing.getOuterClass()) {
-      candidates.add(enclosing.getName() + "$" + first);
-    }
     ModuleNode module = (ModuleNode) GroovyASTUtils.getEnclosingNodeOfType(offsetNode, ModuleNode.class, ast);
-    if (module != null) {
-      ImportNode imported = module.getImport(first);
-      if (imported != null) {
-        candidates.add(imported.getType().getName());
-      }
-      candidates.add((module.getPackageName() == null ? "" : module.getPackageName()) + first);
-      module.getStarImports().forEach(star -> candidates.add(star.getPackageName() + first));
-    }
-    Seen.DEFAULT_PACKAGES.forEach(pkg -> candidates.add(pkg + "." + first));
-    Seen.DEFAULT_CLASSES.stream().filter(name -> name.endsWith("." + first)).forEach(candidates::add);
-    for (String candidate : candidates) {
-      ClassNode found = classNamed(candidate + rest);
-      if (found != null) {
-        return found;
-      }
-    }
-    for (; dot > 0; dot = written.indexOf('.', dot + 1)) {
-      ClassNode found = classNamed(written.substring(0, dot) + "." + written.substring(dot + 1).replace('.', '$'));
+    for (String candidate : candidates(written, module, within)) {
+      ClassNode found = classNamed(candidate);
       if (found != null) {
         return found;
       }
     }
     return null;
+  }
+
+  /**
+   * The binary names a class name written in a module may stand for, in the order Groovy resolves it: a class nested in
+   * {@code within} or one enclosing it, an import (aliased too), the module's package, its star imports, Groovy's
+   * default imports; then, for a qualified name, a package and a class at each dot. Each part after the first names a
+   * class nested in the one before. Works on a parse too, where an import of a nested class is still written with dots.
+   */
+  static List<String> candidates(String written, ModuleNode module, ClassNode within) {
+    int dot = written.indexOf('.');
+    String first = dot < 0 ? written : written.substring(0, dot);
+    String rest = dot < 0 ? "" : written.substring(dot).replace('.', '$');
+    List<String> heads = new ArrayList<>();
+    for (ClassNode enclosing = within; enclosing != null; enclosing = enclosing.getOuterClass()) {
+      heads.add(enclosing.getName() + "$" + first);
+    }
+    if (module != null) {
+      ImportNode imported = module.getImport(first);
+      if (imported != null) {
+        heads.add(imported.getType().getName());
+        heads.addAll(packageAndClasses(imported.getType().getName()));
+      }
+      String packageName = module.getPackageName() == null ? "" : module.getPackageName();
+      heads.add(packageName.isEmpty() || packageName.endsWith(".") ? packageName + first : packageName + "." + first);
+      module.getStarImports().forEach(star -> heads.add(star.getPackageName() + first));
+    }
+    Seen.DEFAULT_PACKAGES.forEach(pkg -> heads.add(pkg + "." + first));
+    Seen.DEFAULT_CLASSES.stream().filter(name -> name.endsWith("." + first)).forEach(heads::add);
+    Set<String> candidates = new LinkedHashSet<>();
+    heads.forEach(head -> candidates.add(head + rest));
+    candidates.addAll(packageAndClasses(written));
+    return new ArrayList<>(candidates);
+  }
+
+  /** A qualified name read as a package and a class at each dot, the shortest package first ({@code a.B$C}, then {@code a.B.C}). */
+  private static List<String> packageAndClasses(String qualified) {
+    List<String> names = new ArrayList<>();
+    for (int dot = qualified.indexOf('.'); dot > 0; dot = qualified.indexOf('.', dot + 1)) {
+      names.add(qualified.substring(0, dot) + "." + qualified.substring(dot + 1).replace('.', '$'));
+    }
+    return names;
   }
 
   /**
