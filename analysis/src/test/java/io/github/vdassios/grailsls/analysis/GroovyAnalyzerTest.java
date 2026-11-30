@@ -1856,6 +1856,44 @@ class GroovyAnalyzerTest {
         "its own top-level class reaches it");
   }
 
+  /**
+   * After a class name and a dot, the class's own nested classes come with its statics, by their simple names, in
+   * dynamic and static code: a private one only inside its top-level class.
+   */
+  @Test
+  void completionAfterAClassNameOffersItsNestedClasses() throws IOException {
+    index.put("other.Shelf", write("src/other/Shelf.groovy",
+        "package other\nclass Shelf {\n  static class Outer {\n    static class In {}\n  }\n  private static class Priv {}\n  enum Kind { ONE }\n  static int size\n}\n"));
+    String path = tmp.resolve("src/app/A.groovy").toString();
+    for (String mode : List.of("", "@groovy.transform.CompileStatic\n")) {
+      String where = mode.isEmpty() ? "dynamic" : "static";
+      String template = "package app\n" + mode + "class A {\n  static class Outer {\n    static class Mid {}\n    private static class Priv {}\n"
+          + "    static int count\n  }\n  def run() {\n    %s\n  }\n}\n";
+      int line = mode.isEmpty() ? 8 : 9;
+      Map<String, List<String>> found = new java.util.LinkedHashMap<>();
+      // the position is at the end, or at the |
+      for (String statement : List.of("Map.", "Map.En", "Map.Entry", "Map.En|try.toString()", "Thread.", "Thread.St", "Thread.|State.NEW", "Outer.", "other.Shelf.",
+          "other.Shelf.Ou")) {
+        int at = statement.indexOf('|') < 0 ? statement.length() : statement.indexOf('|');
+        found.put(statement, labels(complete(path, String.format(template, statement.replace("|", "")), line, 4 + at)));
+      }
+      assertTrue(found.get("Map.").containsAll(List.of("Entry", "entry")), where + ": " + found.get("Map."));
+      assertEquals(List.of("Entry"), found.get("Map.En"), where);
+      assertEquals(List.of("Entry"), found.get("Map.Entry"), where);
+      assertTrue(found.get("Thread.").containsAll(List.of("State", "UncaughtExceptionHandler", "currentThread")), where + ": " + found.get("Thread."));
+      assertEquals(List.of("State"), found.get("Thread.St"), where);
+      assertEquals(List.of("Entry"), found.get("Map.En|try.toString()"), where);
+      List<String> beforeState = found.get("Thread.|State.NEW");
+      assertTrue(beforeState.containsAll(List.of("State", "currentThread")) && !beforeState.contains("NEW"), where + ": " + beforeState);
+      assertTrue(found.get("Outer.").containsAll(List.of("Mid", "Priv", "count")), where + ": " + found.get("Outer."));
+      assertTrue(found.get("other.Shelf.").containsAll(List.of("Outer", "Kind", "size")), where + ": " + found.get("other.Shelf."));
+      assertFalse(found.get("other.Shelf.").contains("Priv"), where + ": " + found.get("other.Shelf."));
+      assertEquals(List.of("Outer"), found.get("other.Shelf.Ou"), where);
+      CompletionList kinds = complete(path, String.format(template, "other.Shelf."), line, 16);
+      assertEquals(Completion.Kind.ENUM, kinds.items.stream().filter(c -> c.label.equals("Kind")).findFirst().orElseThrow().kind, where);
+    }
+  }
+
   /** On an import line, a nested class of the project is named as Groovy imports it, below its package and its class. */
   @Test
   void importCompletionOffersTheProjectsNestedClasses() {

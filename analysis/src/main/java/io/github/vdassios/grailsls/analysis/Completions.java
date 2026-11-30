@@ -259,6 +259,9 @@ public final class Completions {
     if (fromPropertyName(offsetNode, line, column) || fromConvention(offsetNode, line, column)) {
       return;
     }
+    if (fromClassName(offsetNode, line, column, text)) {
+      return;
+    }
     if (offsetNode instanceof PropertyExpression || parentNode instanceof PropertyExpression) {
       // a path GORM's transformation left alone in a where block (it names no property yet): read from the text
       ASTNode block = GroovyASTUtils.getEnclosingNodeOfType(offsetNode, ClosureExpression.class, ast);
@@ -426,18 +429,147 @@ public final class Completions {
       return;
     }
     ClassNode type = GroovyASTUtils.getTypeOfReceiver(receiver, expression, ast);
-    if (type != null) {
+    if (receiver instanceof ClassExpression && type != null) {
+      fromClass(type, prefix);
+    } else if (type != null) {
       boolean implicitThis = expression instanceof MethodCallExpression && ((MethodCallExpression) expression).isImplicitThis();
-      if ((receiver instanceof ClassExpression || implicitThis) && Gorm.isDomain(type)) {
+      if (implicitThis && Gorm.isDomain(type)) {
         finders(type, prefix);
       }
       Set<String> names = new HashSet<>();
-      members(type, receiver instanceof ClassExpression, prefix, names);
+      members(type, false, prefix, names);
       // a call without a receiver is a tag in page code
       if (!implicitThis || !page) {
-        extensions(type, receiver instanceof ClassExpression, prefix, names);
+        extensions(type, false, prefix, names);
       }
     }
+  }
+
+  /** What code names after a class and a dot: its finders for a domain class, its statics, nested classes and static extensions. */
+  private void fromClass(ClassNode type, String prefix) {
+    if (Gorm.isDomain(type)) {
+      finders(type, prefix);
+    }
+    Set<String> names = new HashSet<>();
+    members(type, true, prefix, names);
+    nestedClasses(type, prefix, names);
+    extensions(type, true, prefix, names);
+  }
+
+  /**
+   * A class name the compile resolved, with the position after a dot in it ({@code Map.En|try}, {@code Thread.|State.NEW}):
+   * the class written before the dot, as after a class name and a dot ({@link #fromClass}). ResolveVisitor turns such a
+   * name into one class expression, whose position Groovy 6 gives for its last part only, so the part before the dot
+   * is read from the text ({@link #qualifier}). False when the node is no class name or the position is in its first
+   * part.
+   */
+  private boolean fromClassName(ASTNode offsetNode, int line, int column, String text) {
+    if (!(offsetNode instanceof ClassExpression) || text == null) {
+      return false;
+    }
+    String before = new Lines(text).before(line, column);
+    ClassNode outer = qualifier(((ClassExpression) offsetNode).getType(), before);
+    if (outer == null) {
+      return false;
+    }
+    fromClass(outer, typedName(before));
+    return true;
+  }
+
+  /** The name being typed at the end of a line's text before a position: the identifier characters there. */
+  private static String typedName(String before) {
+    int start = before.length();
+    while (start > 0 && Character.isJavaIdentifierPart(before.charAt(start - 1))) {
+      start--;
+    }
+    return before.substring(start);
+  }
+
+  /**
+   * The class that the parts of a class name before the position name, for a position after a dot in a name that
+   * resolved to a nested class ({@code Map.En|try}, resolved to {@code java.util.Map$Entry}, gives {@code java.util.Map}):
+   * of the classes enclosing it, the one whose source name is the text before the dot, or ends with a dot and that
+   * text. Null when no enclosing class is written there: the position is in the first part, or the text names a
+   * package, or an import alias.
+   */
+  private ClassNode qualifier(ClassNode resolved, String before) {
+    int end = before.length() - typedName(before).length();
+    if (end == 0 || before.charAt(end - 1) != '.') {
+      return null;
+    }
+    int start = end - 1;
+    while (start > 0 && (Character.isJavaIdentifierPart(before.charAt(start - 1)) || before.charAt(start - 1) == '.')) {
+      start--;
+    }
+    String written = before.substring(start, end - 1);
+    String binary = resolved.redirect().getName();
+    for (int nested = binary.lastIndexOf('$'); nested > binary.lastIndexOf('.'); nested = binary.lastIndexOf('$')) {
+      binary = binary.substring(0, nested);
+      String name = GroovyNodeToStringUtils.sourceName(binary);
+      if (name.equals(written) || name.endsWith("." + written)) {
+        return classNamed(binary);
+      }
+    }
+    return null;
+  }
+
+  /** A class by its binary name: of the compile, else loaded with the compile's class loader; null when neither has it. */
+  private ClassNode classNamed(String binary) {
+    for (ClassNode type : ast.getClassNodes()) {
+      if (type.getName().equals(binary)) {
+        return type;
+      }
+    }
+    ClassLoader loader = ast.getClassLoader();
+    try {
+      return loader == null ? null : ClassHelper.make(Class.forName(binary, false, loader));
+    } catch (ClassNotFoundException | LinkageError | SecurityException e) {
+      return null;
+    }
+  }
+
+  /**
+   * The nested classes a class declares itself that the code completed in reaches, by their simple names, as code names
+   * them after the class ({@code Map.Entry}): not those of its supertypes, which Groovy does not resolve through it
+   * ({@code HashMap.Entry}). A private one only in its own top-level class, as {@link #types} offers it; anonymous,
+   * local, closure and generated classes are left out.
+   */
+  private void nestedClasses(ClassNode type, String prefix, Set<String> names) {
+    ClassNode outer = type.redirect();
+    boolean privates = within != null && GroovyASTUtils.topLevel(within).equals(GroovyASTUtils.topLevel(outer));
+    for (ClassNode nested : declaredClasses(outer, ast)) {
+      String name = nested.getName().substring(outer.getName().length() + 1);
+      if (!name.isEmpty() && Character.isLetter(name.charAt(0)) && name.indexOf('$') < 0 && (nested.getModifiers() & Opcodes.ACC_SYNTHETIC) == 0
+          && accessible(nested.getModifiers(), outer, outer, privates)) {
+        add(name, kind(nested), nested, prefix, names);
+      }
+    }
+  }
+
+  /**
+   * The classes a class declares: a class of the compile its inner classes, a class file the classes it declares (the
+   * JVM keeps them once loaded). None when its class cannot be loaded.
+   */
+  private static List<ClassNode> declaredClasses(ClassNode type, ASTNodeVisitor ast) {
+    List<ClassNode> declared = new ArrayList<>();
+    if (type.getModule() != null) {
+      type.getInnerClasses().forEachRemaining(declared::add);
+      return declared;
+    }
+    ClassLoader loader = ast.getClassLoader();
+    if (loader == null || type.isArray() || ClassHelper.isPrimitiveType(type)) {
+      return declared;
+    }
+    try {
+      for (Class<?> nested : Class.forName(type.getName(), false, loader).getDeclaredClasses()) {
+        if (!nested.isSynthetic()) {
+          declared.add(ClassHelper.make(nested));
+        }
+      }
+    } catch (ClassNotFoundException | LinkageError | SecurityException e) {
+      // not on the compile's class path after all, or it does not link: nothing to offer
+    }
+    return declared;
   }
 
   /**
