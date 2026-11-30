@@ -313,7 +313,7 @@ public final class Workspace implements AutoCloseable {
    * class at all changes nothing: the file did not parse, or holds no code, which the scan cannot misread either.
    */
   private void correct(Path file, List<Symbol> declared) {
-    List<Symbol> classes = declared.stream().filter(symbol -> CLASS_KINDS.contains(symbol.kind) && symbol.container == null).collect(Collectors.toList());
+    List<Symbol> classes = declared.stream().filter(symbol -> CLASS_KINDS.contains(symbol.kind)).collect(Collectors.toList());
     if (!classes.isEmpty() && index.parsed(file, classes.stream().filter(symbol -> symbol.named).map(symbol -> symbol.binaryName).collect(Collectors.toList()))) {
       declarationsCorrected.run();
     }

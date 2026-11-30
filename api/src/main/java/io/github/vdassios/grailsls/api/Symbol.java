@@ -14,7 +14,10 @@ public final class Symbol {
    */
   public final String binaryName;
   public final Kind kind;
-  /** Name of the enclosing class, as source writes it, or null for a class. */
+  /**
+   * Name of the enclosing class, as source writes it: a member's class, or a nested or anonymous class's outer class.
+   * Null for a top-level class.
+   */
   public final String container;
   public final Range range;
   /**
@@ -46,6 +49,6 @@ public final class Symbol {
 
   @Override
   public String toString() {
-    return kind + " " + (container == null ? "" : container + ".") + name + " " + range;
+    return kind + " " + (container == null || name.startsWith(container) ? "" : container + ".") + name + " " + range;
   }
 }

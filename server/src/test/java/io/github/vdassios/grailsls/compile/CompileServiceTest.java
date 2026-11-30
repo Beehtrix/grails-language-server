@@ -216,6 +216,9 @@ class CompileServiceTest {
     assertEquals(nested, found("shelf.outer"), "as source writes it");
     assertEquals(nested, found("Shelf$Outer"), "a binary name, as a stack trace writes it");
     assertEquals(List.of("lib/Shelf.groovy CLASS lib.Shelf.Outer.In"), found("Outer$In"));
+    assertEquals(List.of("lib.Shelf.Outer lib.Shelf", "lib.Shelf.Outer.In lib.Shelf.Outer"),
+        service.workspace().symbols().search("Outer").stream().map(f -> f.symbol.name + " " + f.symbol.container).sorted().collect(Collectors.toList()),
+        "a nested class's container is its enclosing class");
     assertEquals(shelf, workspace.declarations().fileOf("lib.Shelf$Outer$In", List.of(src)));
     assertEquals(List.of(), workspace.declarations().classesNamed("In", List.of(src)), "not a top-level class");
     assertEquals(List.of("lib.Shelf lib.Shelf", "lib.Shelf.Outer lib.Shelf$Outer", "lib.Shelf.Outer.In lib.Shelf$Outer$In"),

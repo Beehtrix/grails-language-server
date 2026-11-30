@@ -136,7 +136,9 @@ public final class Navigation {
       if (node instanceof ClassNode) {
         ClassNode type = (ClassNode) node;
         if (declared.contains(type)) { // not a type it extends or implements
-          symbols.add(new Symbol(GroovyNodeToStringUtils.sourceName(type.getName()), type.getName(), kind(node), null, range,
+          ClassNode outer = type.getOuterClass();
+          symbols.add(new Symbol(GroovyNodeToStringUtils.sourceName(type.getName()), type.getName(), kind(node),
+              outer == null ? null : GroovyNodeToStringUtils.sourceName(outer.getName()), range,
               !type.isScript() && !ANONYMOUS.matcher(type.getName()).find(), Modifier.isPrivate(type.getModifiers())));
         }
         continue;

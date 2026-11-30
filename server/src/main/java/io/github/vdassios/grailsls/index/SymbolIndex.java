@@ -52,8 +52,7 @@ public final class SymbolIndex {
       List<Found> members = new ArrayList<>();
       files.forEach((file, symbols) -> {
         for (Symbol symbol : symbols) {
-          boolean type = symbol.kind == Symbol.Kind.CLASS || symbol.kind == Symbol.Kind.INTERFACE || symbol.kind == Symbol.Kind.ENUM;
-          List<Found> list = type ? types : members;
+          List<Found> list = isType(symbol) ? types : members;
           if (list.size() < EMPTY_QUERY_LIMIT) {
             list.add(new Found(file, symbol));
           }
@@ -86,12 +85,16 @@ public final class SymbolIndex {
         return;
       }
       for (Symbol symbol : symbols) {
-        if (symbol.container == null && (symbol.binaryName.indexOf('$') < 0 || symbol.named && !symbol.isPrivate && symbol.name.indexOf('$') < 0)) {
+        if (isType(symbol) && (symbol.binaryName.indexOf('$') < 0 || symbol.named && !symbol.isPrivate && symbol.name.indexOf('$') < 0)) {
           types.add(symbol);
         }
       }
     });
     return types;
+  }
+
+  private static boolean isType(Symbol symbol) {
+    return symbol.kind == Symbol.Kind.CLASS || symbol.kind == Symbol.Kind.INTERFACE || symbol.kind == Symbol.Kind.ENUM;
   }
 
   /** A symbol and its file. */

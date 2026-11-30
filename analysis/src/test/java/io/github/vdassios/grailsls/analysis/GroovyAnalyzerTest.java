@@ -20,6 +20,7 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
@@ -1368,14 +1369,15 @@ class GroovyAnalyzerTest {
     String path = tmp.resolve("src/A.groovy").toString();
     compile(path, "class A {\n  String name\n  Other other\n  void run() {}\n  enum Kind { ONE }\n}\n");
     List<String> symbols = analyzer.symbols(path).stream().map(s -> s.kind + " " + s.container + " " + s.name).collect(Collectors.toList());
-    assertEquals(List.of("CLASS null A", "FIELD A name", "FIELD A other", "METHOD A run", "ENUM null A.Kind", "FIELD A.Kind ONE"), symbols);
+    assertEquals(List.of("CLASS null A", "FIELD A name", "FIELD A other", "METHOD A run", "ENUM A A.Kind", "FIELD A.Kind ONE"), symbols);
     Symbol run = analyzer.symbols(path).get(3);
     assertEquals(3, run.range.startLine);
   }
 
   /**
    * A nested class and a member's container are named as source writes them, as hover shows them; the binary name stays
-   * for the indexes. An anonymous class keeps its {@code $1}: source has no name for it.
+   * for the indexes. An anonymous class keeps its {@code $1}: source has no name for it. A nested or anonymous class's
+   * container is its enclosing class, as a member's is its class, so an outline can put it under that class.
    */
   @Test
   void symbolsNameNestedClassesAsSourceWritesThem() {
@@ -1384,7 +1386,7 @@ class GroovyAnalyzerTest {
         + "  Runnable anon = new Runnable() { void run() {} }\n}\n");
     List<String> symbols = analyzer.symbols(path).stream().map(s -> s.kind + " " + s.container + " " + s.name + " " + s.binaryName + " " + s.named)
         .sorted().collect(Collectors.toList());
-    assertEquals(List.of("CLASS null p.A p.A true", "CLASS null p.A$1 p.A$1 false", "CLASS null p.A.Outer p.A$Outer true", "CLASS null p.A.Outer.In p.A$Outer$In true",
+    assertEquals(List.of("CLASS null p.A p.A true", "CLASS p.A p.A$1 p.A$1 false", "CLASS p.A p.A.Outer p.A$Outer true", "CLASS p.A.Outer p.A.Outer.In p.A$Outer$In true",
         "FIELD p.A anon anon true", "METHOD p.A$1 run run true", "METHOD p.A.Outer.In deep deep true"), symbols);
   }
 
@@ -2405,7 +2407,7 @@ class GroovyAnalyzerTest {
     String missing = tmp.resolve("src/p/Gone.groovy").toString();
     Map<String, List<Symbol>> found = analyzer.declarations(List.of(a, broken, missing));
     List<String> symbols = found.get(a).stream().map(s -> s.kind + " " + s.container + " " + s.name).collect(Collectors.toList());
-    assertEquals(List.of("CLASS null p.A", "FIELD p.A m", "METHOD p.A run", "CLASS null p.A.In"), symbols, "no toString: @ToString did not run");
+    assertEquals(List.of("CLASS null p.A", "FIELD p.A m", "METHOD p.A run", "CLASS p.A p.A.In"), symbols, "no toString: @ToString did not run");
     assertEquals(4, found.get(a).get(2).range.startLine);
     assertEquals(List.of(), found.get(broken));
     assertEquals(List.of(), found.get(missing));
@@ -2421,7 +2423,7 @@ class GroovyAnalyzerTest {
     String types = write("src/p/C.groovy", "package p\nclass C {\n  def r = new Runnable() { void run() {} }\n}\n"
         + "enum E { X { void f() {} } }\nclass D extends C implements Runnable, Serializable { void run() {} }\n");
     Map<String, List<Symbol>> found = analyzer.declarations(List.of(script, types));
-    Function<String, List<String>> classes = path -> found.get(path).stream().filter(s -> s.container == null)
+    Function<String, List<String>> classes = path -> found.get(path).stream().filter(s -> Set.of(Symbol.Kind.CLASS, Symbol.Kind.INTERFACE, Symbol.Kind.ENUM).contains(s.kind))
         .map(s -> s.name + (s.named ? "" : " (unnamed)")).sorted().collect(Collectors.toList());
     assertEquals(List.of("p.Run (unnamed)"), classes.apply(script));
     assertEquals(List.of("p.C", "p.C$1 (unnamed)", "p.D", "p.E", "p.E$1 (unnamed)"), classes.apply(types));
