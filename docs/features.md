@@ -254,7 +254,7 @@ A method that a class gets from a trait takes you to the trait's source. For exa
 
 ### Groovy extension methods
 
-You call a Groovy extension method, such as `take` on a `List`, without its first parameter. Signature help and hover show it that way. Go to definition takes you to the static method that declares it, and its doc comment comes from there. That method is in `DefaultGroovyMethods` or another class in Groovy's sources jar, or in your project's own extension class.
+You call a Groovy extension method, such as `take` on a `List`, without its first parameter. Signature help and hover show it that way, with the parameter names of its source, such as `take(int num)`. Go to definition takes you to the static method that declares it, and its doc comment comes from there. That method is in `DefaultGroovyMethods` or another class in Groovy's sources jar, or in your project's own extension class.
 
 Completion after a dot offers the extension methods that apply to the receiver, such as `each`, `collect`, and `inject` after `list.`, and `times` after an `int`. After a class name, it offers the static ones, such as `start` after `Thread.`. They come from Groovy, from the extension modules in your dependencies, and from your project's own extension classes. They sort after the type's own members. When the type has a member of the same name, such as `size` on a `List`, completion offers that member instead. An extension getter, such as `getMetaClass`, is also offered as a property, `metaClass`.
 
@@ -267,6 +267,10 @@ A Groovy class in a jar keeps no record of its properties. Groovy compiles each 
 ### Doc comments
 
 Hover, completion item details, and signature help show the declaration's doc comment. Groovy 2.5 does not keep comments on its syntax tree. So for your project's own sources on Groovy 2.5, the server reads the comment from the text that the file was compiled from.
+
+### Parameter names
+
+Most class files keep no parameter names, so Groovy names a method's parameters `param0`, `param1`, and so on, or `arg1`, `arg2` for an extension method. When the class has a source, hover, completion item details, and signature help use the names in that source instead, such as `take(int num)` and `Math.max(int a, int b)`. Without a source, the parameters keep Groovy's names. For example, Groovy's own extension methods keep them when Groovy's sources jar is not on disk.
 
 ### How a declaration is found
 
