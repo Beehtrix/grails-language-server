@@ -1935,6 +1935,30 @@ class GroovyAnalyzerTest {
     }
   }
 
+  /**
+   * In a type the compile leaves unresolved, because its name is still being typed ({@code new Outer.}, {@code Map.En e}),
+   * the class written before the dot is found as Groovy would find it, and only its nested classes are offered. After a
+   * package, nothing.
+   */
+  @Test
+  void completionInATypeThatDoesNotResolveOffersItsNestedClasses() {
+    String path = tmp.resolve("src/app/A.groovy").toString();
+    for (String mode : List.of("", "@groovy.transform.CompileStatic\n")) {
+      String where = mode.isEmpty() ? "dynamic" : "static";
+      Map<String, List<String>> found = new java.util.LinkedHashMap<>();
+      Map<String, List<String>> expected = new java.util.LinkedHashMap<>();
+      for (String line : List.of("def x = new Outer.|", "def x = new Outer.Mi|", "def x = new Outer.Mid.|", "Map.En| e = null", "java.util.Map.En| e = null",
+          "Dict.En| e = null", "Outer.Mid.I| d = null", "def x = new java.util.|")) {
+        String text = "package app\nimport java.util.Map as Dict\n" + mode + "class A {\n  static class Outer {\n    static class Mid {\n      static class In<T> {}\n    }\n"
+            + "    static int count\n  }\n  void run() {\n    " + line.replace("|", "") + "\n  }\n}\n";
+        found.put(line, labels(complete(path, text, mode.isEmpty() ? 10 : 11, 4 + line.indexOf('|'))));
+        expected.put(line, line.contains("Outer.Mi") ? List.of(line.contains("Mid.") ? "In" : "Mid")
+            : line.contains("Outer.") ? List.of("Mid") : line.contains("util.|") ? List.of() : List.of("Entry"));
+      }
+      assertEquals(expected, found, where);
+    }
+  }
+
   /** On an import line, a nested class of the project is named as Groovy imports it, below its package and its class. */
   @Test
   void importCompletionOffersTheProjectsNestedClasses() {

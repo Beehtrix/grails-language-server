@@ -77,7 +77,7 @@ import io.github.vdassios.grailsls.api.TextEdit;
 public final class Completions {
   /** Upstream's limit on class items. */
   private static final int MAX_ITEMS = 1000;
-  private static final Pattern CONSTRUCTOR_CALL = Pattern.compile(".*new \\w*$");
+  private static final Pattern CONSTRUCTOR_CALL = Pattern.compile(".*new [\\w.]*$");
 
   private final ASTNodeVisitor ast;
   /** Its {@link SourceLookup#types()} are the project's classes to offer; null: those of the compile only. */
@@ -468,8 +468,10 @@ public final class Completions {
    * before the dot ({@link #qualifier}). Where code may name only a class ({@link #typeAt}), its nested classes; in an
    * expression ({@code Thread.|State.NEW}), what code names after it ({@link #fromClass}). ResolveVisitor turns a class
    * name in an expression into one class expression, whose position Groovy 6 gives for its last part only, so the part
-   * before the dot is read from the text. False when there is no such name at the position, or the position is in its
-   * first part.
+   * before the dot is read from the text. Where the compile left the name unresolved ({@code new Outer.|}, {@code Map.En| e})
+   * or reached it through an import alias, the part before the dot is looked up by hand ({@link #named}). False when there
+   * is no such name at the position, or the position is in its first part; true with nothing offered after a dot in a
+   * type whose part before it names no class.
    */
   private boolean fromClassName(ASTNode offsetNode, int line, int column, String text) {
     if (text == null) {
@@ -482,8 +484,12 @@ public final class Completions {
     }
     String before = new Lines(text).before(line, column);
     ClassNode outer = type == null ? null : qualifier(type, before);
+    if (outer == null && type != null) {
+      outer = named(written(before), offsetNode);
+    }
     if (outer == null) {
-      return false;
+      // after a package in a type (new java.util.|): no class name fits without its package
+      return classesOnly && written(before) != null;
     }
     if (classesOnly) {
       nestedClasses(outer, typedName(before), new HashSet<>());
@@ -578,6 +584,26 @@ public final class Completions {
    * package, or an import alias.
    */
   private ClassNode qualifier(ClassNode resolved, String before) {
+    String written = written(before);
+    if (written == null) {
+      return null;
+    }
+    String binary = resolved.redirect().getName();
+    for (int nested = binary.lastIndexOf('$'); nested > binary.lastIndexOf('.'); nested = binary.lastIndexOf('$')) {
+      binary = binary.substring(0, nested);
+      String name = GroovyNodeToStringUtils.sourceName(binary);
+      if (name.equals(written) || name.endsWith("." + written)) {
+        return classNamed(binary);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The name written before the dot that ends a line's text before a position, the name being typed aside ({@code Map}
+   * in {@code Map.En}); null without a dot.
+   */
+  private static String written(String before) {
     int end = before.length() - typedName(before).length();
     if (end == 0 || before.charAt(end - 1) != '.') {
       return null;
@@ -586,13 +612,47 @@ public final class Completions {
     while (start > 0 && (Character.isJavaIdentifierPart(before.charAt(start - 1)) || before.charAt(start - 1) == '.')) {
       start--;
     }
-    String written = before.substring(start, end - 1);
-    String binary = resolved.redirect().getName();
-    for (int nested = binary.lastIndexOf('$'); nested > binary.lastIndexOf('.'); nested = binary.lastIndexOf('$')) {
-      binary = binary.substring(0, nested);
-      String name = GroovyNodeToStringUtils.sourceName(binary);
-      if (name.equals(written) || name.endsWith("." + written)) {
-        return classNamed(binary);
+    return before.substring(start, end - 1);
+  }
+
+  /**
+   * The class a written name names, looked up as Groovy resolves it: a class nested in the class completed in or one
+   * enclosing it, an import (aliased too), the file's package, its star imports, Groovy's default imports; then, for a
+   * qualified name, a package and a class at each dot. Each part after the first names a class nested in the one before.
+   * Null when none is found.
+   */
+  private ClassNode named(String written, ASTNode offsetNode) {
+    if (written == null || written.isEmpty()) {
+      return null;
+    }
+    int dot = written.indexOf('.');
+    String first = dot < 0 ? written : written.substring(0, dot);
+    String rest = dot < 0 ? "" : written.substring(dot).replace('.', '$');
+    List<String> candidates = new ArrayList<>();
+    for (ClassNode enclosing = within; enclosing != null; enclosing = enclosing.getOuterClass()) {
+      candidates.add(enclosing.getName() + "$" + first);
+    }
+    ModuleNode module = (ModuleNode) GroovyASTUtils.getEnclosingNodeOfType(offsetNode, ModuleNode.class, ast);
+    if (module != null) {
+      ImportNode imported = module.getImport(first);
+      if (imported != null) {
+        candidates.add(imported.getType().getName());
+      }
+      candidates.add((module.getPackageName() == null ? "" : module.getPackageName()) + first);
+      module.getStarImports().forEach(star -> candidates.add(star.getPackageName() + first));
+    }
+    Seen.DEFAULT_PACKAGES.forEach(pkg -> candidates.add(pkg + "." + first));
+    Seen.DEFAULT_CLASSES.stream().filter(name -> name.endsWith("." + first)).forEach(candidates::add);
+    for (String candidate : candidates) {
+      ClassNode found = classNamed(candidate + rest);
+      if (found != null) {
+        return found;
+      }
+    }
+    for (; dot > 0; dot = written.indexOf('.', dot + 1)) {
+      ClassNode found = classNamed(written.substring(0, dot) + "." + written.substring(dot + 1).replace('.', '$'));
+      if (found != null) {
+        return found;
       }
     }
     return null;
@@ -981,7 +1041,7 @@ public final class Completions {
   /** The classes a file names without an import of its own: its package's, star-imported, Groovy's default imports. */
   private static final class Seen {
     /** Packages Groovy imports into every file ({@code ResolveVisitor.DEFAULT_IMPORTS}), and the two classes. */
-    private static final Set<String> DEFAULT_PACKAGES = Set.of("java.lang", "java.util", "java.io", "java.net", "groovy.lang", "groovy.util");
+    private static final List<String> DEFAULT_PACKAGES = List.of("java.lang", "java.util", "java.io", "java.net", "groovy.lang", "groovy.util");
     private static final Set<String> DEFAULT_CLASSES = Set.of("java.math.BigInteger", "java.math.BigDecimal");
 
     private final Set<String> packages = new HashSet<>(DEFAULT_PACKAGES);
