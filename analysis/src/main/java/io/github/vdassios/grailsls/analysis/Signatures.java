@@ -24,12 +24,18 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.codehaus.groovy.ast.ASTNode;
+import org.codehaus.groovy.ast.ClassHelper;
+import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.MethodNode;
 import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.expr.ArgumentListExpression;
+import org.codehaus.groovy.ast.expr.ClassExpression;
 import org.codehaus.groovy.ast.expr.ClosureExpression;
+import org.codehaus.groovy.ast.expr.ConstructorCallExpression;
 import org.codehaus.groovy.ast.expr.Expression;
 import org.codehaus.groovy.ast.expr.MethodCall;
+import org.codehaus.groovy.ast.expr.MethodCallExpression;
+import org.codehaus.groovy.ast.expr.StaticMethodCallExpression;
 import org.codehaus.groovy.ast.expr.TupleExpression;
 
 import io.github.vdassios.grailsls.api.Range;
@@ -60,7 +66,17 @@ public final class Signatures {
     if (call == null) {
       return null;
     }
-    List<MethodNode> methods = GroovyASTUtils.getMethodOverloadsFromCallExpression(call, ast);
+    // the overloads the call reaches: no bridge, and none the code may not access
+    ClassNode receiver = receiver(call, ast);
+    List<MethodNode> methods = new ArrayList<>();
+    for (MethodNode method : GroovyASTUtils.getMethodOverloadsFromCallExpression(call, ast)) {
+      // a class name reaches the methods of its Class: Thread.getSimpleName()
+      ClassNode through = call instanceof MethodCallExpression && ((MethodCallExpression) call).getObjectExpression() instanceof ClassExpression && !method.isStatic()
+          ? ClassHelper.CLASS_Type : receiver;
+      if (!GroovyASTUtils.isBridge(method) && Completions.reaches((ASTNode) call, through, method, ast)) {
+        methods.add(method);
+      }
+    }
     if (methods.isEmpty()) {
       return null;
     }
@@ -73,8 +89,19 @@ public final class Signatures {
       signatures.add(new SignatureHelp.Signature(GroovyNodeToStringUtils.methodToString(method, ast), parameters, Navigation.documentation(method, lookup)));
     }
     int activeParameter = arguments instanceof ArgumentListExpression ? activeParameter(arguments.getExpressions(), line, column) : 0;
-    MethodNode best = GroovyASTUtils.getMethodFromCallExpression(call, ast, activeParameter);
+    MethodNode best = GroovyASTUtils.getMethodFromCallExpression(call, methods, ast, activeParameter);
     return new SignatureHelp(signatures, methods.indexOf(best), activeParameter);
+  }
+
+  /** The type a call's methods are reached through: its receiver's, the class a static call names, or the constructed one. */
+  private static ClassNode receiver(MethodCall call, ASTNodeVisitor ast) {
+    if (call instanceof MethodCallExpression) {
+      return GroovyASTUtils.getTypeOfReceiver(((MethodCallExpression) call).getObjectExpression(), (ASTNode) call, ast);
+    }
+    if (call instanceof StaticMethodCallExpression) {
+      return ((StaticMethodCallExpression) call).getOwnerType();
+    }
+    return call instanceof ConstructorCallExpression ? ((ConstructorCallExpression) call).getType() : null;
   }
 
   /** The argument that ends at or after the position; past the last one, the next. */

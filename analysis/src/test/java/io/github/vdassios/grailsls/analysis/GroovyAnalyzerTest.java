@@ -872,8 +872,8 @@ class GroovyAnalyzerTest {
   /**
    * A Groovy extension method, such as {@code DefaultGroovyMethods.take(List, int)}, is called without its first
    * parameter. Signature help lists it as it is called, once for each parameter list (the overload for the nearest
-   * type), after the type's own methods, and a class name gets the static ones ({@code Thread.start}). Hover shows it
-   * the same way, and its comment and definition come from the extension class's source.
+   * type), after the type's own methods, and a class name gets the static ones ({@code Thread.start}), not the class's
+   * instance methods. Hover shows it the same way, and its comment and definition come from the extension class's source.
    */
   @Test
   void signatureHelpListsGroovyExtensionMethodsAsTheyAreCalled() throws IOException {
@@ -907,7 +907,7 @@ class GroovyAnalyzerTest {
 
       SignatureHelp start = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), 4, 17);
       assertNotNull(start, where + ": Thread.start(");
-      assertTrue(labels(start).contains("public void start()"), where + ": " + labels(start));
+      assertFalse(labels(start).contains("public void start()"), where + ": an instance method, not on a class name: " + labels(start));
       assertTrue(start.signatures.get(start.activeSignature).label.matches("public static Thread start\\(String \\w+, Closure \\w+\\)"), where + ": " + labels(start));
       assertNull(start.signatures.get(start.activeSignature).documentation, where + ": not Thread's own start");
 
@@ -2149,6 +2149,49 @@ class GroovyAnalyzerTest {
     assertEquals(3, analyzer.definition(path, 18, 8).range.startLine, "definition of read in A.read(new URL(...))");
     SignatureHelp help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), 25, 17);
     assertEquals("public int compareTo(Integer arg0)", help.signatures.get(help.activeSignature).label, "signature help in y.compareTo(3)");
+  }
+
+  /**
+   * Signature help lists the overloads a call reaches. On a class name, the class's static methods and those of its
+   * {@code Class} ({@code A.getSimpleName()}), not its instance methods. Only methods the code reaches by the rules
+   * completion offers members by, no bridge method, and a method that a subclass overrides once. The active one is the
+   * type checker's choice in static code ({@code i(int)} for {@code i(3)}), and the runtime's in dynamic code.
+   */
+  @Test
+  void signatureHelpListsOnlyTheOverloadsTheCallReaches() throws IOException {
+    index.put("p1.Lib", write("src/p1/Lib.groovy", "package p1\nimport groovy.transform.PackageScope\nclass Lib {\n  static int m(int x) { 1 }\n"
+        + "  @PackageScope static int m(String x) { 2 }\n  protected static int m(List x) { 3 }\n  private static int m(Map x) { 4 }\n  int m(long x) { 5 }\n"
+        + "  String getName() { 'lib' }\n  int n(int x) { 6 }\n}\n"));
+    index.put("p1.Sub", write("src/p1/Sub.groovy", "package p1\nclass Sub extends Lib {\n  int n(int x) { 7 }\n}\n"));
+    for (String mode : List.of("", "@groovy.transform.CompileStatic\n")) {
+      String where = mode.isEmpty() ? "dynamic" : "static";
+      String other = tmp.resolve("src/p2/Other.groovy").toString();
+      String text = "package p2\nimport p1.Lib\nimport p1.Sub\n" + mode + "class Other {\n  static String i(int x) { 'int' }\n  static String i(Integer x) { 'Integer' }\n"
+          + "  def run(Integer y, Sub s) {\n    Lib.m(1)\n    Lib.getSimpleName()\n    Lib.getName()\n    y.compareTo(3)\n    s.n(1)\n    Other.i(3)\n  }\n}\n";
+      int line = mode.isEmpty() ? 7 : 8;
+      // Groovy 2.5 and 3 reject Lib.getName() in static code: they take it for Lib's instance method, as 4 and later don't
+      List<String> errors = errors(compile(other, text));
+      assertTrue(errors.isEmpty() || !mode.isEmpty() && errors.size() == 1 && errors.get(0).contains("getName"), where + ": " + errors);
+      SignatureHelp m = analyzer.signatureHelp(new CompileRequest(other, text, lookup, () -> false), line, 10);
+      assertEquals(List.of("static int m(int x)"), labels(m), where + ": Lib.m( from another package");
+      SignatureHelp simpleName = analyzer.signatureHelp(new CompileRequest(other, text, lookup, () -> false), line + 1, 22);
+      assertEquals(List.of("public String getSimpleName()"), labels(simpleName), where + ": Lib.getSimpleName(");
+      SignatureHelp name = analyzer.signatureHelp(new CompileRequest(other, text, lookup, () -> false), line + 2, 16);
+      assertEquals(List.of("public String getName()"), labels(name), where + ": Lib.getName( is Class's, not Lib's instance method");
+      SignatureHelp compareTo = analyzer.signatureHelp(new CompileRequest(other, text, lookup, () -> false), line + 3, 17);
+      assertFalse(labels(compareTo).contains("public int compareTo(Object arg0)"), where + ": no bridge: " + labels(compareTo));
+      assertEquals("public int compareTo(Integer arg0)", compareTo.signatures.get(compareTo.activeSignature).label, where);
+      SignatureHelp overridden = analyzer.signatureHelp(new CompileRequest(other, text, lookup, () -> false), line + 4, 8);
+      assertEquals(List.of("public int n(int x)"), labels(overridden), where + ": s.n( once");
+      SignatureHelp i = analyzer.signatureHelp(new CompileRequest(other, text, lookup, () -> false), line + 5, 13);
+      assertEquals(mode.isEmpty() ? "static String i(Integer x)" : "static String i(int x)", i.signatures.get(i.activeSignature).label, where + ": Other.i(3)");
+
+      String same = tmp.resolve("src/p1/Same.groovy").toString();
+      String sameText = "package p1\n" + mode + "class Same {\n  def run() {\n    Lib.m(1)\n  }\n}\n";
+      compile(same, sameText);
+      SignatureHelp samePackage = analyzer.signatureHelp(new CompileRequest(same, sameText, lookup, () -> false), mode.isEmpty() ? 3 : 4, 10);
+      assertEquals(List.of("static int m(int x)", "static int m(String x)", "protected static int m(List x)"), labels(samePackage), where + ": Lib.m( from the same package");
+    }
   }
 
   /**

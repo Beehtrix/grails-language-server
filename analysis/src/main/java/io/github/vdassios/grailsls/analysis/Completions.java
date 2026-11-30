@@ -582,6 +582,24 @@ public final class Completions {
    * every class, so a subclass in another package may not import the protected ones it inherits.
    */
   private boolean accessible(int modifiers, ClassNode declaring, ClassNode receiver, boolean privates) {
+    return accessible(modifiers, declaring, receiver, privates, within, filePackage);
+  }
+
+  /**
+   * Whether the code at a node reaches a method through a receiver of a type, by the rules completion offers members by
+   * ({@link #accessible}): signature help lists only the overloads a call reaches. Always outside a class.
+   */
+  static boolean reaches(ASTNode site, ClassNode receiver, MethodNode method, ASTNodeVisitor ast) {
+    ClassNode within = enclosingClass(site, ast);
+    ClassNode declaring = method.getDeclaringClass();
+    if (within == null || declaring == null || receiver == null) {
+      return true;
+    }
+    boolean privates = declaring.equals(receiver) && GroovyASTUtils.topLevel(within).equals(GroovyASTUtils.topLevel(receiver.redirect()));
+    return accessible(method.getModifiers(), declaring, receiver, privates, within, null);
+  }
+
+  private static boolean accessible(int modifiers, ClassNode declaring, ClassNode receiver, boolean privates, ClassNode within, String filePackage) {
     if (Modifier.isPublic(modifiers)) {
       return true;
     }

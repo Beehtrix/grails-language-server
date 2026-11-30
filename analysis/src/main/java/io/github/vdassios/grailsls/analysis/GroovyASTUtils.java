@@ -489,10 +489,23 @@ public class GroovyASTUtils {
             MethodCallExpression methodCallExpr = (MethodCallExpression) node;
             ClassNode leftType = getTypeOfReceiver(methodCallExpr.getObjectExpression(), methodCallExpr, astVisitor);
             String name = methodCallExpr.getMethod().getText();
-            List<MethodNode> methods = leftType == null ? Collections.emptyList() : members(() -> leftType.getMethods(name), Collections.emptyList());
+            boolean className = methodCallExpr.getObjectExpression() instanceof ClassExpression;
+            // a class name reaches only the class's static methods, Thread.start() not start(), in static and dynamic code
+            List<MethodNode> methods = leftType == null ? Collections.emptyList()
+                    : withoutOverridden(members(() -> leftType.getMethods(name), Collections.<MethodNode>emptyList()).stream()
+                            .filter(method -> !className || method.isStatic()).collect(Collectors.toList()));
             // Groovy's extension methods: after the type's own, and after the delegates' for a call without a receiver
-            List<MethodNode> extensions = leftType == null ? Collections.emptyList()
-                    : extensionMethods(leftType, name, methodCallExpr.getObjectExpression() instanceof ClassExpression, methods, astVisitor);
+            List<MethodNode> extensions = leftType == null ? Collections.emptyList() : extensionMethods(leftType, name, className, methods, astVisitor);
+            if (leftType != null && className) {
+                // and the methods of its Class, with their extension methods: Thread.getSimpleName(), Thread.inspect()
+                List<MethodNode> reached = new ArrayList<>(methods);
+                reached.addAll(extensions);
+                List<MethodNode> ofClass = members(() -> ClassHelper.CLASS_Type.getMethods(name), Collections.<MethodNode>emptyList()).stream()
+                        .filter(method -> !method.isStatic() && reached.stream().noneMatch(other -> sameParameters(other, method))).collect(Collectors.toList());
+                reached.addAll(withoutOverridden(ofClass));
+                reached.addAll(extensionMethods(ClassHelper.CLASS_Type, name, false, reached, astVisitor));
+                extensions = reached.subList(methods.size(), reached.size());
+            }
             if (!methods.isEmpty()) {
                 if (extensions.isEmpty()) {
                     return methods;
@@ -556,6 +569,20 @@ public class GroovyASTUtils {
             }
         }
         return found;
+    }
+
+    /**
+     * Methods without those a subclass overrides: {@link ClassNode#getMethods(String)} gives a class's own, then each
+     * superclass's, so of those with the same parameters the first is the one a call reaches.
+     */
+    private static List<MethodNode> withoutOverridden(List<MethodNode> methods) {
+        List<MethodNode> kept = new ArrayList<>();
+        for (MethodNode method : methods) {
+            if (kept.stream().noneMatch(other -> sameParameters(other, method))) {
+                kept.add(method);
+            }
+        }
+        return kept;
     }
 
     private static boolean sameParameters(MethodNode one, MethodNode other) {
@@ -700,7 +727,7 @@ public class GroovyASTUtils {
         if (target instanceof MethodNode) {
             return madeFrom((MethodNode) target);
         }
-        return getMethodFromCallExpression(node, astVisitor, -1);
+        return getMethodFromCallExpression(node, getMethodOverloadsFromCallExpression(node, astVisitor), astVisitor, -1);
     }
 
     /**
@@ -735,13 +762,27 @@ public class GroovyASTUtils {
     }
 
     /**
-     * The overload a call reaches, without the type checker's target (dynamic code, and signature help): the one Groovy's
-     * runtime calls when the types of all the arguments are known ({@link #runtimeChoice}); otherwise the best match by
-     * the arguments' declared types. A bridge method ({@link #isBridge}) is never picked. {@code argIndex} is the argument
-     * being written, for signature help, or -1.
+     * The overload of a list of a call's overloads that it reaches. In statically compiled code, the one the type checker
+     * chose, unless the argument being written is past those it saw. Otherwise (dynamic code, and an argument not written
+     * yet) the one Groovy's runtime calls when the types of all the arguments are known ({@link #runtimeChoice}), or else
+     * the best match by the arguments' declared types. A bridge method ({@link #isBridge}) is never picked.
+     * {@code argIndex} is the argument being written, for signature help, or -1.
      */
-    public static MethodNode getMethodFromCallExpression(MethodCall node, ASTNodeVisitor astVisitor, int argIndex) {
-        List<MethodNode> overloads = getMethodOverloadsFromCallExpression(node, astVisitor);
+    public static MethodNode getMethodFromCallExpression(MethodCall node, List<MethodNode> overloads, ASTNodeVisitor astVisitor, int argIndex) {
+        // statically compiled code, at an argument already written: the type checker's choice, i(int) for i(3)
+        Object target = ((ASTNode) node).getNodeMetaData(StaticTypesMarker.DIRECT_METHOD_CALL_TARGET);
+        if (target instanceof MethodNode && node.getArguments() instanceof TupleExpression
+                && argIndex < ((TupleExpression) node.getArguments()).getExpressions().size()) {
+            MethodNode made = madeFrom((MethodNode) target);
+            if (overloads.contains(made)) {
+                return made;
+            }
+            // the same method found through another type: ArrayList's remove(int) for a List's
+            MethodNode same = overloads.stream().filter(overload -> overload.getName().equals(made.getName()) && sameParameters(overload, made)).findFirst().orElse(null);
+            if (same != null) {
+                return same;
+            }
+        }
         List<MethodNode> possibleMethods = overloads.stream().filter(method -> !isBridge(method)).collect(Collectors.toList());
         if (possibleMethods.isEmpty()) {
             possibleMethods = overloads;

@@ -250,6 +250,36 @@ abstract class GormTest {
     }
   }
 
+  /**
+   * GORM's static methods on a domain class name, which come from the {@code GormEntity} trait, have hover, definition,
+   * and signature help: a class name reaches only static methods, and these are. The active one takes the arguments written.
+   */
+  @Test
+  void staticGormMethodsOnAClassNameHaveHoverAndSignatureHelp() throws Exception {
+    try (Workspace workspace = workspace()) {
+      String text = serviceWith("def d = D.get(1)", "def all = D.list(max: 1)", "def some = D.withCriteria([max: 1]) { eq('first', wanted) }",
+          "def found = D.where { first == wanted }.list()", "[d, all, some, found, D.count()]");
+      CompileContext context = workspace.contextOf(service());
+      CompileRequest request = new CompileRequest(service().toString(), text, workspace.lookup(context, x -> null), () -> false);
+      for (String call : List.of("get(1", "list(max", "withCriteria([", "where {", "count()")) {
+        String name = call.substring(0, call.indexOf(call.contains("(") ? '(' : ' '));
+        String hover = hover(workspace, service(), text, call, 1);
+        assertNotNull(hover, "hover on " + call);
+        assertTrue(hover.split("\n")[1].matches("public static .* " + name + "\\(.*"), hover);
+        assertTrue(definition(workspace, service(), text, call, 1).startsWith("GormEntity.groovy:"), "definition of " + call);
+        if (call.contains("(")) {
+          int[] p = at(text, fill(call), call.indexOf('(') + 1);
+          SignatureHelp help = context.query(a -> a.signatureHelp(request, p[0], p[1])).get(60, TimeUnit.SECONDS);
+          assertNotNull(help, "signature help in " + call);
+          List<String> labels = help.signatures.stream().map(signature -> signature.label).collect(Collectors.toList());
+          assertTrue(labels.stream().allMatch(label -> label.matches("public static .* " + name + "\\(.*")), call + ": " + labels);
+          String active = Map.of("get", "get(Serializable ", "count", "count()").getOrDefault(name, name + "(Map ");
+          assertTrue(labels.get(help.activeSignature).contains(active), call + ": " + labels.get(help.activeSignature));
+        }
+      }
+    }
+  }
+
   @Test
   void aFinderGormWouldRejectIsAWarning() throws Exception {
     try (Workspace workspace = workspace()) {
