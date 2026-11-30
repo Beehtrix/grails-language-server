@@ -371,8 +371,7 @@ final class Taglibs {
 
   /** The property a getter reads, as Groovy names it ({@code getURL}: {@code URL}). */
   private static String property(String getter) {
-    String name = getter.substring(3);
-    return name.length() > 1 && Character.isUpperCase(name.charAt(1)) ? name : Character.toLowerCase(name.charAt(0)) + name.substring(1);
+    return GroovyASTUtils.propertyName(getter.substring(3));
   }
 
   /**

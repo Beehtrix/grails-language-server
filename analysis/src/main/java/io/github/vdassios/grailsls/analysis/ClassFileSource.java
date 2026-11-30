@@ -159,14 +159,14 @@ final class ClassFileSource {
     return null;
   }
 
-  /** The property a method is the accessor of by its name and parameter count, or null. */
+  /** The property a method is the accessor of by its name and parameter count ({@code getCOUNT}: {@code COUNT}), or null. */
   private static String accessed(MethodNode method) {
     String name = method.getName();
     int prefix = name.startsWith("is") ? 2 : name.startsWith("get") || name.startsWith("set") ? 3 : -1;
     if (prefix < 0 || name.length() == prefix || method.getParameters().length != (name.startsWith("set") ? 1 : 0)) {
       return null;
     }
-    return Character.toLowerCase(name.charAt(prefix)) + name.substring(prefix + 1);
+    return GroovyASTUtils.propertyName(name.substring(prefix));
   }
 
   private static String simpleName(ClassNode type) {

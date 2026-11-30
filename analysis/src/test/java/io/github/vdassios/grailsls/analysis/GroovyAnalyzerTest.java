@@ -1077,6 +1077,96 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * A class file keeps no property: Groovy compiles one to a private field and accessors it marks {@code @Generated}.
+   * Hover, definition, and completion show it as the property, in dynamic and static code, as one from source. A getter
+   * the class declares stays that getter where static code calls it (Groovy 4 and later), and a private field with
+   * accessors the class declares stays a field.
+   */
+  @Test
+  void aPropertyFromAClassFileShowsAsTheProperty() throws Exception {
+    String props = write("lib/lib/Props.groovy", "package lib\n\nclass Props {\n  /** The count. */\n  static int COUNT = 1\n  static final String SF = 'x'\n"
+        + "  int plain\n  boolean flag\n  String label\n  String getLabel() { label }\n  private String bare\n  String getBare() { bare }\n}\n");
+    Path classes = tmp.resolve("classes");
+    org.codehaus.groovy.control.CompilerConfiguration config = new org.codehaus.groovy.control.CompilerConfiguration();
+    config.setTargetDirectory(classes.toFile());
+    org.codehaus.groovy.control.CompilationUnit compiled = new org.codehaus.groovy.control.CompilationUnit(config);
+    compiled.addSource(new java.io.File(props));
+    compiled.compile();
+    classSources.put("lib.Props", props);
+    boolean groovy4 = !groovy.lang.GroovySystem.getVersion().matches("[23]\\..*");
+
+    try (java.net.URLClassLoader loader = new java.net.URLClassLoader(new URL[] { classes.toUri().toURL() }, getClass().getClassLoader())) {
+      GroovyAnalyzer built = new GroovyAnalyzer(loader);
+      try {
+        String path = tmp.resolve("src/D.groovy").toString();
+        String body = "class D {\n  def run(Props a, Sub s) {\n    Props.COUNT + a.plain + s.plain\n    boolean f = a.flag\n    String l = a.label\n"
+            + "    String b = a.bare\n    Props.COUNT = 2\n    a.plain = 3\n    a.getPlain()\n    Props.getCOUNT()\n  }\n}\n";
+        Map<String, int[]> at = new java.util.LinkedHashMap<>();
+        at.put("Props.COUNT", new int[] { 6, 11 });
+        at.put("a.plain", new int[] { 6, 21 });
+        at.put("s.plain, a subclass", new int[] { 6, 31 });
+        at.put("a.flag", new int[] { 7, 19 });
+        at.put("a.label, with a declared getter", new int[] { 8, 18 });
+        at.put("a.bare, a field with a declared getter", new int[] { 9, 18 });
+        at.put("Props.COUNT = 2", new int[] { 10, 11 });
+        at.put("a.plain = 3", new int[] { 11, 7 });
+        at.put("a.getPlain(), the getter called", new int[] { 12, 8 });
+        at.put("Props.getCOUNT(), a getter with two leading capitals", new int[] { 13, 12 });
+        at.put("plain in a subclass", new int[] { 2, 0 });
+        for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+          String sub = (mode.startsWith("@") ? mode + " " : "") + "class Sub extends Props { def own() { plain } }";
+          at.get("plain in a subclass")[1] = sub.indexOf("plain") + 1;
+          String text = "import lib.Props\n\n" + sub + "\n" + mode + "\n" + body;
+          assertEquals(List.of(), errors(built.compile(new CompileRequest(path, text, lookup, () -> false))), mode);
+          Map<String, String> found = new java.util.LinkedHashMap<>();
+          for (Map.Entry<String, int[]> e : at.entrySet()) {
+            String hover = built.hover(path, e.getValue()[0], e.getValue()[1]);
+            Location definition = built.definition(path, e.getValue()[0], e.getValue()[1]);
+            found.put(e.getKey(), (hover == null ? null : hover.split("\n")[1]) + " @" + (definition == null ? null : definition.range.startLine));
+          }
+          boolean calls = groovy4 && mode.startsWith("@");
+          Map<String, String> expected = new java.util.LinkedHashMap<>();
+          expected.put("Props.COUNT", "static int COUNT @4");
+          expected.put("a.plain", "int plain @6");
+          expected.put("s.plain, a subclass", "int plain @6");
+          expected.put("a.flag", "boolean flag @7");
+          // static code on Groovy 4 and later calls the getter, as for a class from source
+          expected.put("a.label, with a declared getter", calls ? "public String getLabel() @9" : "String label @8");
+          expected.put("a.bare, a field with a declared getter", calls ? "public String getBare() @11" : "private String bare @10");
+          expected.put("Props.COUNT = 2", "static int COUNT @4");
+          expected.put("a.plain = 3", "int plain @6");
+          expected.put("a.getPlain(), the getter called", "public int getPlain() @6");
+          expected.put("Props.getCOUNT(), a getter with two leading capitals", "public static int getCOUNT() @4");
+          expected.put("plain in a subclass", "int plain @6");
+          assertEquals(expected, found, mode);
+          assertTrue(built.hover(path, 6, 11).endsWith("---\n\nThe count."), mode + ": " + built.hover(path, 6, 11));
+        }
+
+        // a property is offered once, by its name; a getter with two leading capitals by the name Groovy reads, SF
+        String text = "import lib.Props\n\nclass E {\n  def run(Props a) {\n    a.pl\n    a.la\n    a.ba\n    Props.S\n    Props.s\n  }\n}\n";
+        built.compile(new CompileRequest(path, text, lookup, () -> false));
+        Map<String, String> offered = new java.util.LinkedHashMap<>();
+        for (int[] position : new int[][] { { 4, 8 }, { 5, 8 }, { 6, 8 }, { 7, 11 }, { 8, 11 } }) {
+          CompletionList list = built.completion(new CompileRequest(path, text, lookup, () -> false), position[0], position[1]);
+          for (Completion item : list.items) {
+            if (item.kind == Completion.Kind.FIELD) {
+              offered.put(item.label, built.resolveCompletion(path, item.id).detail);
+            }
+          }
+        }
+        Map<String, String> expected = new java.util.LinkedHashMap<>();
+        expected.put("plain", "int plain");
+        expected.put("label", "String label");
+        expected.put("bare", "public String getBare()");
+        expected.put("SF", "static final String SF");
+        assertEquals(expected, offered);
+      } finally {
+        built.close();
+      }
+    }
+  }
+
+  /**
    * Groovy 2.5 parses {@code this} to one shared node, also used by the {@code previous()} and {@code next()} it
    * generates for every enum (and, in a Grails controller, by every implicit-this call in an action). Its parent in
    * the node lookup is wherever it was visited last: here the enum after the class.

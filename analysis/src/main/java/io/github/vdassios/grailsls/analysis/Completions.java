@@ -501,6 +501,13 @@ public final class Completions {
           add(property.getName(), Completion.Kind.FIELD, property, prefix, names);
         }
       }
+      // a class file keeps no property: its private field and the accessors Groovy generated for it
+      for (FieldNode field : GroovyASTUtils.members(current::getFields, List.<FieldNode>of())) {
+        PropertyNode property = statics == null || field.isStatic() == statics ? GroovyASTUtils.classFileProperty(field) : null;
+        if (property != null) {
+          add(property.getName(), Completion.Kind.FIELD, property, prefix, names);
+        }
+      }
     }
     for (ClassNode current : hierarchy) {
       for (FieldNode field : GroovyASTUtils.members(current::getFields, List.<FieldNode>of())) {
@@ -559,7 +566,10 @@ public final class Completions {
     return false;
   }
 
-  /** {@code errors} for {@code getErrors()}, {@code dirty} for {@code boolean isDirty()}; null for other methods. */
+  /**
+   * {@code errors} for {@code getErrors()}, {@code dirty} for {@code boolean isDirty()}, {@code URL} for {@code getURL()};
+   * null for other methods.
+   */
   static String propertyOf(MethodNode method) {
     String name = method.getName();
     int start = name.startsWith("get") ? 3 : name.startsWith("is") && method.getReturnType().equals(ClassHelper.boolean_TYPE) ? 2 : -1;
@@ -567,7 +577,7 @@ public final class Completions {
         || method.getReturnType().equals(ClassHelper.VOID_TYPE)) {
       return null;
     }
-    return Character.toLowerCase(name.charAt(start)) + name.substring(start + 1);
+    return GroovyASTUtils.propertyName(name.substring(start));
   }
 
   /** A type, its superclasses and every interface they implement. A supertype whose class cannot be loaded is skipped. */

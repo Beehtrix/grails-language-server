@@ -29,6 +29,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.codehaus.groovy.ast.ASTNode;
+import org.codehaus.groovy.ast.AnnotationNode;
 import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.ConstructorNode;
 import org.codehaus.groovy.ast.FieldNode;
@@ -54,10 +55,12 @@ import org.codehaus.groovy.ast.expr.StaticMethodCallExpression;
 import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.ExpressionStatement;
+import org.codehaus.groovy.runtime.MetaClassHelper;
 import org.codehaus.groovy.transform.stc.ExtensionMethodNode;
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingSupport;
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingVisitor;
 import org.codehaus.groovy.transform.stc.StaticTypesMarker;
+import groovyjarjarasm.asm.Opcodes;
 
 public class GroovyASTUtils {
     /**
@@ -161,11 +164,17 @@ public class GroovyASTUtils {
                 if (propNode != null) {
                     return propNode;
                 }
-                return GroovyASTUtils.getFieldFromExpression(propertyExpression, astVisitor);
+                FieldNode field = GroovyASTUtils.getFieldFromExpression(propertyExpression, astVisitor);
+                PropertyNode held = field == null ? null : classFileProperty(field);
+                return held != null ? held : field;
             }
         } else if (node instanceof VariableExpression) {
             VariableExpression variableExpression = (VariableExpression) node;
             Variable accessedVariable = variableExpression.getAccessedVariable();
+            PropertyNode held = accessedVariable instanceof FieldNode ? classFileProperty((FieldNode) accessedVariable) : null;
+            if (held != null) {
+                return held;
+            }
             if (accessedVariable instanceof ASTNode) {
                 return (ASTNode) accessedVariable;
             }
@@ -180,14 +189,15 @@ public class GroovyASTUtils {
      * The property that a call stands for, or null. From Groovy 4, static compilation makes a read of a property through
      * a class or another object, {@code A.COUNT}, a call to its getter, {@code A.getCOUNT()}, and a write a call to its
      * setter. A class compiled from source has neither accessor yet, so the type checker makes one: synthetic, with no
-     * code, and not in its class. A getter the class declares, and a class file's, are in their class.
+     * code, and not in its class. A getter the class declares is in its class, and stays that getter. A class file's
+     * accessor is in its class too: the one Groovy generated for a property ({@link #classFileProperty}) stands for it
+     * when the call's name spans the property's name, as a read or a write does, and not the accessor's.
      */
     private static PropertyNode accessedProperty(MethodCallExpression call) {
         Object target = call.getNodeMetaData(StaticTypesMarker.DIRECT_METHOD_CALL_TARGET);
         MethodNode accessor = target instanceof MethodNode ? (MethodNode) target : call.getMethodTarget();
         ClassNode declaring = accessor == null ? null : accessor.getDeclaringClass();
-        if (declaring == null || !accessor.isSynthetic() || accessor.getCode() != null
-                || members(() -> declaring.getDeclaredMethods(accessor.getName()).contains(accessor), true)) {
+        if (declaring == null) {
             return null;
         }
         String name = accessor.getName();
@@ -197,9 +207,81 @@ public class GroovyASTUtils {
         }
         // getCOUNT for COUNT, getPlain for plain
         String capitalized = name.substring(prefix);
-        PropertyNode property = declaring.getProperty(capitalized);
-        return property != null ? property
-                : declaring.getProperty(Character.toLowerCase(capitalized.charAt(0)) + capitalized.substring(1));
+        String lowered = Character.toLowerCase(capitalized.charAt(0)) + capitalized.substring(1);
+        if (accessor.isSynthetic() && accessor.getCode() == null
+                && !members(() -> declaring.getDeclaredMethods(accessor.getName()).contains(accessor), true)) {
+            PropertyNode property = declaring.getProperty(capitalized);
+            return property != null ? property : declaring.getProperty(lowered);
+        }
+        // the property's name is shorter than the accessor's, by its get, is, or set (Groovy 2.5 ends a name one
+        // column late)
+        Expression written = call.getMethod();
+        if (written.getLineNumber() != written.getLastLineNumber()
+                || written.getLastColumnNumber() - written.getColumnNumber() >= name.length() || !generated(accessor)) {
+            return null;
+        }
+        for (String field : List.of(capitalized, lowered)) {
+            FieldNode held = members(() -> declaring.getDeclaredField(field), null);
+            PropertyNode property = held == null ? null : classFileProperty(held);
+            if (property != null) {
+                return property;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The Groovy property a field of a class file holds, or null. A class file keeps no property: Groovy compiles one to
+     * a private field and its accessors, and marks the accessors it generates {@code @Generated}. So a private field is
+     * a property when its class has such an accessor for it. A property whose getter the class declares, and that has no
+     * setter, can't be told from a field with a getter: it stays a field.
+     */
+    static PropertyNode classFileProperty(FieldNode field) {
+        ClassNode declaring = field.getDeclaringClass();
+        String name = field.getName();
+        if (declaring == null || declaring.redirect().getModule() != null || !field.isPrivate() || field.isSynthetic() || name.isEmpty()) {
+            return null;
+        }
+        // getCOUNT for COUNT, getPlain for plain; Groovy leaves a name such as pNAME as it is: getpNAME
+        Set<String> suffixes = new HashSet<>(List.of(name, Character.toUpperCase(name.charAt(0)) + name.substring(1)));
+        boolean held = members(() -> {
+            for (MethodNode method : declaring.getMethods()) {
+                String accessor = method.getName();
+                int prefix = accessor.startsWith("is") ? 2 : accessor.startsWith("get") || accessor.startsWith("set") ? 3 : -1;
+                if (prefix > 0 && suffixes.contains(accessor.substring(prefix)) && method.isStatic() == field.isStatic() && generated(method)) {
+                    return true;
+                }
+            }
+            return false;
+        }, false);
+        if (!held) {
+            return null;
+        }
+        PropertyNode property = new PropertyNode(field, Opcodes.ACC_PUBLIC | field.getModifiers() & (Opcodes.ACC_STATIC | Opcodes.ACC_FINAL), null, null);
+        // as ClassNode.addProperty does: definition finds the property's source through its class
+        property.setDeclaringClass(declaring);
+        return property;
+    }
+
+    /**
+     * The property an accessor's name gives, with its {@code get}, {@code is}, or {@code set} cut off, as Groovy names
+     * it by the JavaBeans rule: {@code Plain} is {@code plain}, and a name whose first two letters are capitals stays as
+     * it is ({@code URL}, {@code VARCHAR_SIZE}).
+     */
+    static String propertyName(String capitalized) {
+        return MetaClassHelper.convertPropertyName(capitalized);
+    }
+
+    /** Whether Groovy generated a method of a class file: it marks it {@code @groovy.transform.Generated}. */
+    private static boolean generated(MethodNode method) {
+        return members(() -> {
+            for (AnnotationNode annotation : method.getAnnotations()) {
+                if (annotation.getClassNode().getName().equals("groovy.transform.Generated")) {
+                    return true;
+                }
+            }
+            return false;
+        }, false);
     }
 
     /**

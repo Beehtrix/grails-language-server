@@ -186,8 +186,7 @@ public final class Gorm {
         || type.equals(ClassHelper.VOID_TYPE) || type.equals(ClassHelper.OBJECT_TYPE)) {
       return null;
     }
-    String rest = name.substring(at);
-    return rest.length() > 1 && Character.isUpperCase(rest.charAt(0)) && Character.isUpperCase(rest.charAt(1)) ? rest : Character.toLowerCase(rest.charAt(0)) + rest.substring(1);
+    return GroovyASTUtils.propertyName(name.substring(at));
   }
 
   /** True when the class has a public instance setter for what a getter reads. */
