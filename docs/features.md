@@ -14,7 +14,7 @@ Grails adds most of an artefact's members through AST transformations and traits
 
 The server adds three things on top of the compile:
 
-- **Getters as properties.** A getter also completes as a property (`params`, `errors`, `out`), because that is how Groovy code usually uses it.
+- **Getters as properties.** A getter also completes as a property (`params`, `errors`, `out`), because that is how Groovy code usually uses it. The property has the name Groovy gives it: `getURL` completes as `URL`, not `uRL`.
 - **Late members.** Some transformations add a member after Groovy has already resolved the names in your code. Examples are `log`, and `params` when it comes from a trait. The server resolves these names to the member, so `params.` and `log.` complete, and hover shows the member's type.
 - **Untyped service injection.** A property such as `def fooService`, in any class, is typed as the service class `FooService`. That class must be declared under a `grails-app/services` source root, in any package, and must be the only class with that name. The compile loads it from source. Services from plugin jars are not looked up.
 
@@ -255,6 +255,10 @@ A method that a class gets from a trait takes you to the trait's source. For exa
 ### Groovy extension methods
 
 You call a Groovy extension method, such as `take` on a `List`, without its first parameter. Signature help and hover show it that way. Go to definition takes you to the static method that declares it, and its doc comment comes from there. That method is in `DefaultGroovyMethods` or another class in Groovy's sources jar, or in your project's own extension class.
+
+### Groovy properties
+
+A Groovy class in a jar keeps no record of its properties. Groovy compiles each property to a private field and the getter and setter that it generates. The server shows that field as the property, as it shows a property from your sources. For example, hover on `SqlTypeMapper.VARCHAR_SIZE` shows `static final String VARCHAR_SIZE`, completion offers `VARCHAR_SIZE`, and go to definition takes you to the property in the sources jar. Groovy marks the accessors that it generates, so a private field with accessors that the class declares still shows as a field.
 
 ### Doc comments
 
