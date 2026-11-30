@@ -34,7 +34,8 @@ From the Grails VS Code extension. Domain, GORM, and controller members are read
 | Named arguments of `render` and `redirect` | Supported | |
 | Values of `view: "`, `controller: "`, and `action: "` | Supported | Views include folders. Actions come from the named controller, or else the current one. |
 | Classes that are not imported yet | Supported | Project classes only, nested classes included. Adds the import: see [Imports](#imports). |
-| `import` and `import static` statements | Supported | Packages, classes, and static members from the project, its jars, and the JDK. Nested classes of the project, and the public nested classes of a jar or JDK class once you type the class and a dot, such as `java.util.Map.`. |
+| Nested classes after a class name and a dot: `Map.Entry`, `new Anova.AnovaResult()` | Supported | Offered with the class's statics. In a type, such as a declaration's or after `new`, only nested classes. |
+| `import` and `import static` statements | Supported | Packages, classes, and static members from the project, its jars, and the JDK. Nested classes of the project, and the public nested classes of a jar or JDK class once you type the class and a dot, such as `java.util.Map.` or `java.lang.Thread.Builder.`. |
 | Keys inside `mapping` blocks | Not supported | |
 | `addTo*` and `removeFrom*` | Not supported | GORM resolves them at run time. |
 
@@ -49,7 +50,7 @@ Completing a class that is not imported yet also adds its import, unless the cla
 
 The import goes after the existing imports. If there are none, it goes after the `package` line. If there is no `package` line, it goes after any shebang line and header comment.
 
-A nested class completes as source writes it, after its outer class, such as `Anova.AnovaResult`. You type its own name, such as `AnovaRes`. It adds the import of its top-level class, `Anova`, by the same rules. Inside the class that declares it, or when the file already imports the nested class, it completes to its own name and adds no import. A private nested class is offered only inside its top-level class.
+A nested class completes as source writes it, after its outer class, such as `Anova.AnovaResult`. You type its own name, such as `AnovaRes`. It adds the import of its top-level class, `Anova`, by the same rules. Inside the class that declares it, or when the file already imports the nested class, it completes to its own name and adds no import. When the file imports a class that encloses it, it completes after that class and adds no import: after `import se.alipsa.matrix.charm.PlotSpec.FacetDsl`, `WrapDsl` completes to `FacetDsl.WrapDsl`. An import with an alias, such as `import java.util.Map as Dict`, doesn't count, because the file names that class only by its alias. A private nested class is offered only inside its top-level class.
 
 ## Navigation
 
