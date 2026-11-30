@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
@@ -537,7 +538,11 @@ public final class GroovyAnalyzer implements Analyzer {
         kept = compileCopy(request, line, column, imported.last().isEmpty() ? Completions.placeholder("") : "");
       }
       ClassNode type = kept == null ? null : Imports.staticallyImported(kept.unit, imported.qualifier());
-      Completions found = type == null ? null : Completions.staticMembers(kept.ast(), type, imported.last(), Imports.packageOf(kept.unit, kept.uri));
+      String filePackage = kept == null ? null : Imports.packageOf(kept.unit, kept.uri);
+      if (type != null && GroovyASTUtils.packageOnly(type) && !Objects.equals(type.getPackageName(), filePackage)) {
+        type = null; // a class the file may not import: nor its members
+      }
+      Completions found = type == null ? null : Completions.staticMembers(kept.ast(), type, imported.last(), filePackage);
       // none when the qualifier is no class: import static java.util.Coll names the class java.util
       if (found != null && !found.list().items.isEmpty()) {
         completions.put(request.path, new LastCompletion(found, kept, request.text));
@@ -545,7 +550,7 @@ public final class GroovyAnalyzer implements Analyzer {
       }
     }
     Kept parsed = lastParsed.get(request.path);
-    return imported.names(request.lookup, parsed == null ? null : parsed.unit.getClassLoader(), line, column);
+    return imported.names(request.lookup, parsed == null ? null : parsed.unit.getClassLoader(), Imports.packageOf(request.text), line, column);
   }
 
   @Override

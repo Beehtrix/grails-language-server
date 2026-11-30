@@ -139,7 +139,7 @@ public final class Navigation {
           ClassNode outer = type.getOuterClass();
           symbols.add(new Symbol(GroovyNodeToStringUtils.sourceName(type.getName()), type.getName(), kind(node),
               outer == null ? null : GroovyNodeToStringUtils.sourceName(outer.getName()), range,
-              !type.isScript() && !ANONYMOUS.matcher(type.getName()).find(), Modifier.isPrivate(type.getModifiers())));
+              !type.isScript() && !ANONYMOUS.matcher(type.getName()).find(), Modifier.isPrivate(type.getModifiers()), GroovyASTUtils.packageOnly(type)));
         }
         continue;
       }

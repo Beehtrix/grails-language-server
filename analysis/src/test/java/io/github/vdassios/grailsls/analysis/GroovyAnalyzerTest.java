@@ -2165,6 +2165,49 @@ class GroovyAnalyzerTest {
     }
   }
 
+  /**
+   * A class that is not public, such as a {@code @PackageScope} one, and the classes nested in it, are offered only in
+   * files of its own package, as {@code javac} lets a file import them: on an import line, in code with an import, and
+   * as the class of {@code import static}. {@code @PackageScope(FIELDS)} leaves its class public. Dynamic code too.
+   */
+  @Test
+  void aClassThatIsNotPublicIsOfferedOnlyInItsOwnPackage() throws IOException {
+    Map<String, List<Symbol>> declared = analyzer.declarations(List.of(
+        write("src/p1/Hid.groovy", "package p1\nimport groovy.transform.PackageScope\n@PackageScope\nclass Hid {\n  static int hm() { 1 }\n  static class HidIn {}\n}\n"),
+        write("src/p1/HidList.groovy", "package p1\n@groovy.transform.PackageScope([groovy.transform.PackageScopeTarget.CLASS])\nclass HidList {}\n"),
+        write("src/p1/HidFields.groovy", "package p1\nimport groovy.transform.PackageScope\nimport static groovy.transform.PackageScopeTarget.FIELDS\n"
+            + "@PackageScope(FIELDS)\nclass HidFields {\n  int x\n}\n"),
+        write("src/p1/Lib.groovy", "package p1\nclass Lib {\n  static int lm() { 1 }\n  @groovy.transform.PackageScope static class HidNested {}\n}\n")));
+    declared.forEach((file, symbols) -> symbols.stream().filter(s -> s.kind == Symbol.Kind.CLASS).forEach(s -> {
+      types.add(s);
+      index.put(s.binaryName, file);
+    }));
+    assertEquals(List.of("p1.Hid", "p1.Hid.HidIn", "p1.HidList", "p1.Lib.HidNested"),
+        sorted(types.stream().filter(s -> s.packageOnly).map(s -> s.name).collect(Collectors.toList())), "the index's symbols");
+    String code = "  void run() {\n    Hi\n  }\n}\n";
+    for (String mode : List.of("", "@groovy.transform.CompileStatic\n")) {
+      String other = tmp.resolve("src/p2/Other.groovy").toString();
+      String otherRest = "\n" + mode + "class Other {\n" + code;
+      assertEquals(List.of("p1.HidFields", "p1.Lib"), sorted(labels(complete(other, "package p2\nimport p1." + otherRest, 1, 10))), mode + "another package");
+      assertEquals(List.of("p1.HidFields"), sorted(labels(complete(other, "package p2\nimport Hid" + otherRest, 1, 10))), mode + "by simple name");
+      assertEquals(List.of(), labels(complete(other, "package p2\nimport static p1.Hid." + otherRest, 1, 21)), mode + "import static");
+      assertEquals(List.of(), labels(complete(other, "package p2\nimport static p1.Hid.h" + otherRest, 1, 22)), mode + "import static, typed");
+      List<String> inCode = labels(complete(other, "package p2\n" + otherRest, 4, 6)).stream().filter(l -> l.startsWith("Hid")).collect(Collectors.toList());
+      assertEquals(List.of("HidFields"), inCode, mode + "in code");
+
+      String same = tmp.resolve("src/p1/Same.groovy").toString();
+      String sameRest = "\n" + mode + "class Same {\n" + code;
+      assertEquals(List.of("p1.Hid", "p1.Hid.HidIn", "p1.HidFields", "p1.HidList", "p1.Lib", "p1.Lib.HidNested"),
+          sorted(labels(complete(same, "package p1\nimport p1." + sameRest, 1, 10))), mode + "the same package");
+      assertEquals(List.of("hm"), labels(complete(same, "package p1\nimport static p1.Hid.h" + sameRest, 1, 22)), mode + "import static, the same package");
+      List<String> sameCode = labels(complete(same, "package p1\n" + sameRest, 4, 6));
+      assertTrue(sameCode.containsAll(List.of("Hid", "Hid.HidIn", "HidList", "HidFields", "Lib.HidNested")), mode + "in code, the same package: " + sameCode);
+    }
+    String hid = tmp.resolve("src/p1/Hid.groovy").toString();
+    compile(hid, Files.readString(Path.of(hid)));
+    assertTrue(analyzer.symbols(hid).stream().filter(s -> s.name.equals("p1.Hid")).findFirst().orElseThrow().packageOnly, "a compiled document's symbols, after @PackageScope removed ACC_PUBLIC");
+  }
+
   private static List<String> sorted(List<String> labels) {
     return labels.stream().sorted().collect(Collectors.toList());
   }

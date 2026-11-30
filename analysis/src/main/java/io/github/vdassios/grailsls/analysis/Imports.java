@@ -28,11 +28,14 @@ import io.github.vdassios.grailsls.api.Symbol;
  * path's jars and the JDK, plus the project's classes deeper down or by simple name, as upstream offered them; a nested
  * class as source writes it ({@code import p.Outer.In}), as Groovy imports it. Each item replaces the whole name typed,
  * with its qualified name. On a static import naming a class the compile resolved, the class's static members instead
- * ({@link Completions#staticMembers}).
+ * ({@link Completions#staticMembers}). A class only files of its package may import ({@link Symbol#packageOnly}) is
+ * offered only there.
  */
 final class Imports {
   /** {@code import a.b.C}, {@code import static a.b.C.m}: the line up to the position. */
   private static final Pattern LINE = Pattern.compile("^\\s*import\\s+(static\\s+)?([\\w$.]*)$");
+  /** The file's {@code package} line. */
+  private static final Pattern PACKAGE = Pattern.compile("^\\s*package\\s+([\\w.]+)", Pattern.MULTILINE);
   /** As many items as {@link Completions} offers at most. */
   private static final int MAX_ITEMS = 1000;
 
@@ -67,9 +70,11 @@ final class Imports {
 
   /**
    * Packages and classes continuing the name, replacing it from its start to the position. After a class of the jars
-   * or the JDK, its public nested classes, loaded through {@code loader} (the compile's, or null for none).
+   * or the JDK, its public nested classes, loaded through {@code loader} (the compile's, or null for none). A project
+   * class that is not public ({@link Symbol#packageOnly}) only in a file of its package, {@code filePackage} (null for
+   * the default package).
    */
-  CompletionList names(SourceLookup lookup, ClassLoader loader, int line, int column) {
+  CompletionList names(SourceLookup lookup, ClassLoader loader, String filePackage, int line, int column) {
     String parent = qualifier();
     String part = last();
     String prefix = parent.isEmpty() ? "" : parent + ".";
@@ -84,6 +89,9 @@ final class Imports {
         continue; // the default package cannot be imported from
       }
       String typePackage = type.binaryName.substring(0, dot);
+      if (type.packageOnly && !typePackage.equals(filePackage)) {
+        continue;
+      }
       String simpleName = type.name.substring(type.name.lastIndexOf('.') + 1);
       if (typePackage.length() > prefix.length() && typePackage.startsWith(prefix)) {
         int end = typePackage.indexOf('.', prefix.length());
@@ -176,6 +184,12 @@ final class Imports {
       }
     }
     return null;
+  }
+
+  /** The package a file's text declares; null for the default package. */
+  static String packageOf(String text) {
+    Matcher matcher = PACKAGE.matcher(text);
+    return matcher.find() ? matcher.group(1) : null;
   }
 
   /** The package of a document of a compile, as {@link ClassNode#getPackageName()} gives a class's: null for the default package. */

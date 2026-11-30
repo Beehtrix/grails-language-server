@@ -974,11 +974,14 @@ public final class Completions {
   /**
    * Classes of the compile, then of the project ({@link SourceLookup#types()}, read only here: after a dot none are
    * needed), whose simple name starts with the prefix; with an import when needed. A nested class is offered as source
-   * writes it ({@link #classItem}), unless it is private and the position is outside its top-level class. Anonymous,
-   * local and generated classes are left out.
+   * writes it ({@link #classItem}), unless it is private and the position is outside its top-level class. A class that
+   * only files of its package may import ({@link GroovyASTUtils#packageOnly}) is offered only in those, as its import
+   * needs. Anonymous, local and generated classes are left out.
    */
   private void types(ASTNode offsetNode, String prefix, Set<String> names) {
     ModuleNode module = (ModuleNode) GroovyASTUtils.getEnclosingNodeOfType(offsetNode, ModuleNode.class, ast);
+    String filePackage = module == null ? (within == null ? null : within.getPackageName())
+        : module.getPackageName() == null || module.getPackageName().isEmpty() ? null : Seen.withoutDot(module.getPackageName());
     Seen seen = new Seen(module);
     Range importAt = importPosition(module);
     String topLevel = within == null ? null : GroovyASTUtils.topLevel(within).getName();
@@ -988,7 +991,8 @@ public final class Completions {
       }
       String binary = type.getName();
       String simpleName = simpleName(binary);
-      boolean reached = type.getOuterClass() == null || !Modifier.isPrivate(type.getModifiers()) || binary.startsWith(topLevel + "$");
+      boolean reached = (type.getOuterClass() == null || !Modifier.isPrivate(type.getModifiers()) || binary.startsWith(topLevel + "$"))
+          && (Objects.equals(type.getPackageName(), filePackage) || !GroovyASTUtils.packageOnly(type));
       if (simpleName.startsWith(prefix) && simpleName.indexOf('$') < 0 && reached && (type.getModifiers() & Opcodes.ACC_SYNTHETIC) == 0
           && names.add(binary)) {
         items.add(classItem(binary, kind(type), seen, importAt, remember(type)));
@@ -1001,7 +1005,9 @@ public final class Completions {
       if (!roomFor(names)) {
         return;
       }
-      if (simpleName(type.binaryName).startsWith(prefix) && names.add(type.binaryName)) {
+      int dot = type.binaryName.lastIndexOf('.');
+      boolean reached = !type.packageOnly || Objects.equals(dot < 0 ? null : type.binaryName.substring(0, dot), filePackage);
+      if (simpleName(type.binaryName).startsWith(prefix) && reached && names.add(type.binaryName)) {
         items.add(classItem(type.binaryName, kind(type.kind), seen, importAt, -1));
       }
     }

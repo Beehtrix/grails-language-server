@@ -109,6 +109,31 @@ public class GroovyASTUtils {
         return type;
     }
 
+    /**
+     * Whether only files of a class's own package may import it, as {@code javac} allows it: it, or a class that encloses
+     * it, is not public. A parse leaves a {@code @PackageScope} class public, as the transform has not run yet: its
+     * annotation tells ({@code @PackageScope(FIELDS)} leaves the class public).
+     */
+    public static boolean packageOnly(ClassNode type) {
+        for (ClassNode enclosing = type; enclosing != null; enclosing = enclosing.getOuterClass()) {
+            if ((enclosing.getModifiers() & Opcodes.ACC_PUBLIC) == 0 || packageScoped(enclosing)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean packageScoped(ClassNode type) {
+        for (AnnotationNode annotation : type.getAnnotations()) {
+            String name = annotation.getClassNode().getName();
+            if (name.equals("PackageScope") || name.equals("groovy.transform.PackageScope")) {
+                Expression value = annotation.getMember("value");
+                return value == null || value.getText().contains("CLASS");
+            }
+        }
+        return false;
+    }
+
     public static ASTNode getEnclosingNodeOfType(ASTNode offsetNode, Class<? extends ASTNode> nodeType,
             ASTNodeVisitor astVisitor) {
         ASTNode current = offsetNode;
