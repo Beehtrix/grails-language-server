@@ -2208,6 +2208,30 @@ class GroovyAnalyzerTest {
     assertTrue(analyzer.symbols(hid).stream().filter(s -> s.name.equals("p1.Hid")).findFirst().orElseThrow().packageOnly, "a compiled document's symbols, after @PackageScope removed ACC_PUBLIC");
   }
 
+  /**
+   * On an import line, a file of another package gets only the public classes of a jar or the JDK, by their class
+   * files' access flags, and no nested class of one that is not public.
+   */
+  @Test
+  void anImportOffersOnlyThePublicClassesOfAJarsPackage() {
+    // real JDK classes: EnumSet and Thread are public, JumboEnumSet and LiveStackFrame are not
+    jarClasses.put("java.util", List.of("java.util.EnumSet", "java.util.JumboEnumSet"));
+    jarClasses.put("java.lang", List.of("java.lang.LiveStackFrame", "java.lang.Thread"));
+    for (String mode : List.of("", "@groovy.transform.CompileStatic\n")) {
+      String other = tmp.resolve("src/p2/Other.groovy").toString();
+      String rest = "\n" + mode + "class Other {}\n";
+      compile(other, "package p2" + rest); // the class loader for nested classes is the last parse's
+      assertEquals(List.of("java.util.EnumSet"), labels(complete(other, "package p2\nimport java.util." + rest, 1, 17)), mode + "another package");
+      assertEquals(List.of(), labels(complete(other, "package p2\nimport java.util.Jum" + rest, 1, 20)), mode + "another package, typed");
+      assertEquals(List.of(), labels(complete(other, "package p2\nimport java.lang.LiveStackFrame." + rest, 1, 32)), mode + "the public nested class of a class that is not");
+      assertTrue(labels(complete(other, "package p2\nimport java.lang.Thread." + rest, 1, 24)).contains("java.lang.Thread.State"), mode + "a public class's");
+
+      String same = tmp.resolve("src/java/util/Same.groovy").toString();
+      assertEquals(List.of("java.util.EnumSet", "java.util.JumboEnumSet"), labels(complete(same, "package java.util\nimport java.util." + rest, 1, 17)),
+          mode + "the same package");
+    }
+  }
+
   private static List<String> sorted(List<String> labels) {
     return labels.stream().sorted().collect(Collectors.toList());
   }

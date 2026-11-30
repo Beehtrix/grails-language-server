@@ -90,6 +90,8 @@ public final class GroovyAnalyzer implements Analyzer {
    * file grew with every artefact compiled and was read and written again by each compile.
    */
   private final Path output;
+  /** Which classes of the jars and the JDK files of other packages may import, for import completion. */
+  private final PublicClasses publicClasses;
   /** The taglib index, for GSP tags and tags called as methods. */
   private final Taglibs taglibs;
   /** GSP pages. */
@@ -126,6 +128,7 @@ public final class GroovyAnalyzer implements Analyzer {
     this.configurationScript = configurationScript == null ? null : new ConfigurationScript(configurationScript, parent, reports);
     this.caches = new TransformCaches(GroovyAnalyzer.class.getClassLoader(), reports);
     this.lateTransforms = new LateTransforms(parent);
+    this.publicClasses = new PublicClasses(parent);
     FileTexts texts = new FileTexts();
     this.taglibs = new Taglibs((path, text) -> parserCache.parsing(() -> parsedClasses(path, text)), texts, reports, parent);
     this.pages = new GspAnalyzer(this, taglibs, texts);
@@ -550,7 +553,7 @@ public final class GroovyAnalyzer implements Analyzer {
       }
     }
     Kept parsed = lastParsed.get(request.path);
-    return imported.names(request.lookup, parsed == null ? null : parsed.unit.getClassLoader(), Imports.packageOf(request.text), line, column);
+    return imported.names(request.lookup, parsed == null ? null : parsed.unit.getClassLoader(), publicClasses, Imports.packageOf(request.text), line, column);
   }
 
   @Override

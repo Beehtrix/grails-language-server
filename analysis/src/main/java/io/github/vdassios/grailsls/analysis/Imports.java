@@ -28,8 +28,8 @@ import io.github.vdassios.grailsls.api.Symbol;
  * path's jars and the JDK, plus the project's classes deeper down or by simple name, as upstream offered them; a nested
  * class as source writes it ({@code import p.Outer.In}), as Groovy imports it. Each item replaces the whole name typed,
  * with its qualified name. On a static import naming a class the compile resolved, the class's static members instead
- * ({@link Completions#staticMembers}). A class only files of its package may import ({@link Symbol#packageOnly}) is
- * offered only there.
+ * ({@link Completions#staticMembers}). A class only files of its package may import, of the project
+ * ({@link Symbol#packageOnly}) or of the jars and the JDK ({@link PublicClasses}), is offered only there.
  */
 final class Imports {
   /** {@code import a.b.C}, {@code import static a.b.C.m}: the line up to the position. */
@@ -70,11 +70,11 @@ final class Imports {
 
   /**
    * Packages and classes continuing the name, replacing it from its start to the position. After a class of the jars
-   * or the JDK, its public nested classes, loaded through {@code loader} (the compile's, or null for none). A project
-   * class that is not public ({@link Symbol#packageOnly}) only in a file of its package, {@code filePackage} (null for
-   * the default package).
+   * or the JDK, its public nested classes, loaded through {@code loader} (the compile's, or null for none). A class
+   * that is not public, of the project ({@link Symbol#packageOnly}) or of the jars and the JDK ({@code publicClasses}),
+   * only in a file of its package, {@code filePackage} (null for the default package).
    */
-  CompletionList names(SourceLookup lookup, ClassLoader loader, String filePackage, int line, int column) {
+  CompletionList names(SourceLookup lookup, ClassLoader loader, PublicClasses publicClasses, String filePackage, int line, int column) {
     String parent = qualifier();
     String part = last();
     String prefix = parent.isEmpty() ? "" : parent + ".";
@@ -104,12 +104,13 @@ final class Imports {
     }
     packages.addAll(lookup.classpathPackages(parent));
     if (!parent.isEmpty()) {
-      for (String className : lookup.classpathClasses(parent)) {
+      List<String> listed = lookup.classpathClasses(parent);
+      for (String className : parent.equals(filePackage) ? listed : publicClasses.of(parent, listed)) {
         if (className.startsWith(prefix + part) && seen.add(className)) {
           classes.add(new Completion(className, Completion.Kind.CLASS, null, className.substring(prefix.length()), replace, List.of(), -1));
         }
       }
-      for (Class<?> nested : nestedClasses(lookup, loader, parent)) {
+      for (Class<?> nested : nestedClasses(lookup, loader, filePackage, parent)) {
         String className = prefix + nested.getSimpleName();
         if (className.startsWith(prefix + part) && seen.add(className)) {
           classes.add(new Completion(className, nested.isInterface() ? Completion.Kind.INTERFACE : nested.isEnum() ? Completion.Kind.ENUM : Completion.Kind.CLASS,
@@ -129,10 +130,11 @@ final class Imports {
 
   /**
    * The public nested classes of a class of the jars or the JDK ({@code java.util.Map.Entry} of {@code java.util.Map}),
-   * as Java code anywhere may name them: of a top-level class, or of a public nested class at any depth
-   * ({@code java.lang.ProcessBuilder.Redirect.Type}); none when the name is no such class.
+   * as Java code anywhere may name them: of a public top-level class, or of a public nested class at any depth
+   * ({@code java.lang.ProcessBuilder.Redirect.Type}); in a file of the class's package ({@code filePackage}), also of a
+   * top-level class that is not public. None when the name is no such class.
    */
-  private static List<Class<?>> nestedClasses(SourceLookup lookup, ClassLoader loader, String className) {
+  private static List<Class<?>> nestedClasses(SourceLookup lookup, ClassLoader loader, String filePackage, String className) {
     List<Class<?>> nested = new ArrayList<>();
     String binary = loader == null ? null : binaryName(lookup, className);
     if (binary == null) {
@@ -140,8 +142,9 @@ final class Imports {
     }
     try {
       Class<?> outer = Class.forName(binary, false, loader);
-      for (Class<?> enclosing = outer; enclosing.getDeclaringClass() != null; enclosing = enclosing.getDeclaringClass()) {
-        if (!Modifier.isPublic(enclosing.getModifiers())) {
+      for (Class<?> enclosing = outer; enclosing != null; enclosing = enclosing.getDeclaringClass()) {
+        boolean importable = Modifier.isPublic(enclosing.getModifiers()) || enclosing.getDeclaringClass() == null && enclosing.getPackageName().equals(filePackage);
+        if (!importable) {
           return nested;
         }
       }
