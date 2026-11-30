@@ -256,6 +256,8 @@ A method that a class gets from a trait takes you to the trait's source. For exa
 
 You call a Groovy extension method, such as `take` on a `List`, without its first parameter. Signature help and hover show it that way. Go to definition takes you to the static method that declares it, and its doc comment comes from there. That method is in `DefaultGroovyMethods` or another class in Groovy's sources jar, or in your project's own extension class.
 
+Completion after a dot offers the extension methods that apply to the receiver, such as `each`, `collect`, and `inject` after `list.`, and `times` after an `int`. After a class name, it offers the static ones, such as `start` after `Thread.`. They come from Groovy, from the extension modules in your dependencies, and from your project's own extension classes. They sort after the type's own members. When the type has a member of the same name, such as `size` on a `List`, completion offers that member instead. An extension getter, such as `getMetaClass`, is also offered as a property, `metaClass`.
+
 ### Groovy properties
 
 A Groovy class in a jar keeps no record of its properties. Groovy compiles each property to a private field and the getter and setter that it generates. The server shows that field as the property, as it shows a property from your sources. For example, hover on `SqlTypeMapper.VARCHAR_SIZE` shows `static final String VARCHAR_SIZE`, completion offers `VARCHAR_SIZE`, and go to definition takes you to the property in the sources jar. Groovy marks the accessors that it generates, so a private field with accessors that the class declares still shows as a field.
