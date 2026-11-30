@@ -120,17 +120,24 @@ final class Imports {
   }
 
   /**
-   * The public nested classes of a top-level class of the jars or the JDK ({@code java.util.Map.Entry} of
-   * {@code java.util.Map}), as Java code anywhere may name them; none when the name is no such class.
+   * The public nested classes of a class of the jars or the JDK ({@code java.util.Map.Entry} of {@code java.util.Map}),
+   * as Java code anywhere may name them: of a top-level class, or of a public nested class at any depth
+   * ({@code java.lang.ProcessBuilder.Redirect.Type}); none when the name is no such class.
    */
   private static List<Class<?>> nestedClasses(SourceLookup lookup, ClassLoader loader, String className) {
-    int dot = className.lastIndexOf('.');
     List<Class<?>> nested = new ArrayList<>();
-    if (loader == null || dot < 0 || !lookup.classpathClasses(className.substring(0, dot)).contains(className)) {
+    String binary = loader == null ? null : binaryName(lookup, className);
+    if (binary == null) {
       return nested;
     }
     try {
-      for (Class<?> declared : Class.forName(className, false, loader).getDeclaredClasses()) {
+      Class<?> outer = Class.forName(binary, false, loader);
+      for (Class<?> enclosing = outer; enclosing.getDeclaringClass() != null; enclosing = enclosing.getDeclaringClass()) {
+        if (!Modifier.isPublic(enclosing.getModifiers())) {
+          return nested;
+        }
+      }
+      for (Class<?> declared : outer.getDeclaredClasses()) {
         if (Modifier.isPublic(declared.getModifiers()) && !declared.isSynthetic()) {
           nested.add(declared);
         }
@@ -139,6 +146,22 @@ final class Imports {
       // not on the compile's class path after all, or it does not link: nothing to offer
     }
     return nested;
+  }
+
+  /**
+   * The binary name of a class of the jars or the JDK, by its qualified name: the longest start of the name that is a
+   * top-level class of the class path, then the nested classes' names after a {@code $}
+   * ({@code java.lang.ProcessBuilder$Redirect}). Null when no start of it is such a class.
+   */
+  private static String binaryName(SourceLookup lookup, String className) {
+    for (int end = className.length(); end > 0; end = className.lastIndexOf('.', end - 1)) {
+      String topLevel = className.substring(0, end);
+      int dot = topLevel.lastIndexOf('.');
+      if (dot > 0 && lookup.classpathClasses(topLevel.substring(0, dot)).contains(topLevel)) {
+        return topLevel + className.substring(end).replace('.', '$');
+      }
+    }
+    return null;
   }
 
   /** The class of a static import of the compile named {@code className}, as resolved; null when it imports none. */

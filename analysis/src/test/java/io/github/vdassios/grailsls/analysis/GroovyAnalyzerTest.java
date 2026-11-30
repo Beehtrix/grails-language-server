@@ -2013,7 +2013,7 @@ class GroovyAnalyzerTest {
   @Test
   void importCompletionOffersThePublicNestedClassesOfAJarsClass() {
     jarClasses.put("java.util", List.of("java.util.Collections", "java.util.Map"));
-    jarClasses.put("java.lang", List.of("java.lang.Thread"));
+    jarClasses.put("java.lang", List.of("java.lang.Thread", "java.lang.ProcessBuilder"));
     String path = tmp.resolve("src/app/A.groovy").toString();
     String rest = "\nimport java.io.File\nclass A {}\n";
     compile(path, "package app" + rest); // a line being typed does not parse: the class loader is the last parse's
@@ -2025,6 +2025,13 @@ class GroovyAnalyzerTest {
     assertEquals(Completion.Kind.ENUM, state.items.get(0).kind);
     assertEquals(List.of(), labels(complete(path, "package app\nimport java.util.Collections." + rest, 1, 29)), "all private or package-private");
     assertEquals(List.of(), labels(complete(path, "package app\nimport java.util.Lost." + rest, 1, 22)), "no class of the jars");
+    // and below a nested class
+    CompletionList type = complete(path, "package app\nimport java.lang.ProcessBuilder.Redirect." + rest, 1, 41);
+    assertEquals(List.of("java.lang.ProcessBuilder.Redirect.Type"), labels(type));
+    assertEquals(Completion.Kind.ENUM, type.items.get(0).kind);
+    assertEquals(List.of("java.lang.ProcessBuilder.Redirect.Type"), labels(complete(path, "package app\nimport java.lang.ProcessBuilder.Redirect.Ty" + rest, 1, 43)));
+    assertEquals(List.of(), labels(complete(path, "package app\nimport java.util.Map.Entry." + rest, 1, 27)), "Map.Entry has no nested class");
+    assertEquals(List.of(), labels(complete(path, "package app\nimport java.util.Map.Lost." + rest, 1, 26)), "no nested class of the jars");
   }
 
   /**
