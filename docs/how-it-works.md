@@ -103,7 +103,7 @@ Parsing needs no class path. So the index only runs in the first source set of e
 The symbol index is used for:
 
 - **Workspace symbols.** An empty query returns at most 1,000 symbols, classes first. A nested class is named as source writes it, such as `Sampler.Outer`. A query matches that name or the binary name, so `Sampler.Outer` and `Sampler$Outer` both find the class. The binary name is how a stack trace or `getClass().name` writes it. A nested class's container is its enclosing class, such as `Sampler`, as a member's container is its class. This holds in document symbols too, so an editor can list a nested class under its enclosing class. A query doesn't match the container.
-- **Completion of types that are not imported yet.** This includes nested classes, except private ones.
+- **Completion of types that are not imported yet.** This includes nested classes, except private ones. A class that isn't public, such as a `@PackageScope` class, is offered only in files of its own package.
 - **The declaration index.** When a parse changes the type names in a file, the open documents are compiled again.
 
 The index follows saves and file changes.
