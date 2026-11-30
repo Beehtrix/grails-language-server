@@ -1809,7 +1809,8 @@ class GroovyAnalyzerTest {
 
   /**
    * A nested class is offered by its simple name, written as source writes it: after its package, with the import of
-   * its top-level class; inside a class that encloses it, after that class; by its simple name once imported. Private
+   * its top-level class; inside a class that encloses it, or after an imported class that encloses it, after that class;
+   * by its simple name once imported, not through an import alias. Private
    * nested classes of another class, anonymous classes, and a trait's generated helpers are left out.
    */
   @Test
@@ -1841,6 +1842,12 @@ class GroovyAnalyzerTest {
     expected.put("Out", "Outer|null|other|[]");
     expected.put("Li", "Lid|null|far|[]");
     assertEquals(expected, found);
+    assertEquals("Outer.In|In|other|[]", item(complete(path, String.format(template, "import other.Shelf.Outer", "In"), 9, 6), "Outer.In"),
+        "after the imported class that encloses it");
+    assertEquals("Shelf.Outer.In|In|other|[3:1-3:1 import other.Shelf\n]",
+        item(complete(path, String.format(template, "import other.Shelf.Outer as Box", "In"), 9, 6), "Shelf.Outer.In"), "an alias names no class by its own name");
+    assertEquals("Shelf.Kind|Kind|other|[3:1-3:1 import other.Shelf\n]",
+        item(complete(path, String.format(template, "import other.Shelf as Sh", "Kin"), 9, 7), "Shelf.Kind"), "an alias names no class by its own name");
     assertEquals(Completion.Kind.ENUM, complete(path, String.format(template, "", "Kin"), 9, 7).items.stream()
         .filter(c -> c.label.equals("Shelf.Kind")).findFirst().orElseThrow().kind);
 

@@ -1004,7 +1004,8 @@ public final class Completions {
   /**
    * A class, by its binary name, as the code at the position names it. A nested class is named after the innermost
    * class enclosing the position that also encloses it ({@code In} in {@code Outer}, {@code Outer.In} elsewhere), which
-   * then needs no import; by its simple name when the file imports it; else after its package, with the import of its
+   * then needs no import; by its simple name when the file imports it, after a class enclosing it that the file imports;
+   * else after its package, with the import of its
    * top-level class, as a top-level class gets its own. The client matches what is typed against the simple name.
    */
   private Completion classItem(String binary, Completion.Kind kind, Seen seen, Range importAt, int id) {
@@ -1020,8 +1021,12 @@ public final class Completions {
         return new Completion(label, kind, packageName, null, null, List.of(), id, label.equals(filterText) ? null : filterText);
       }
     }
-    if (nested >= 0 && seen.imports(binary)) { // import p.Outer.In
-      return new Completion(filterText, kind, packageName, null, null, List.of(), id, null);
+    // import p.Outer.In, or import p.Outer: named from the innermost class imported
+    for (int end = binary.length(); nested >= 0 && end > nested; end = binary.lastIndexOf('$', end - 1)) {
+      if (seen.imports(binary.substring(0, end))) {
+        String label = name.substring(GroovyNodeToStringUtils.sourceName(binary.substring(0, end)).lastIndexOf('.') + 1);
+        return new Completion(label, kind, packageName, null, null, List.of(), id, label.equals(filterText) ? null : filterText);
+      }
     }
     String topLevel = nested < 0 ? binary : binary.substring(0, nested);
     return new Completion(name.substring(dot + 1), kind, packageName, null, null, importEdits(topLevel, packageName, seen, importAt), id, filterText);
@@ -1053,7 +1058,10 @@ public final class Completions {
       }
       packages.add(module.getPackageName() == null ? "" : withoutDot(module.getPackageName()));
       for (ImportNode imported : module.getImports()) {
-        classes.add(imported.getClassName());
+        // an aliased import names its class by the alias only
+        if (simpleName(imported.getType().getName()).equals(imported.getAlias())) {
+          classes.add(imported.getClassName());
+        }
       }
       for (ImportNode imported : module.getStarImports()) {
         packages.add(withoutDot(imported.getPackageName()));
