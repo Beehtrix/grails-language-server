@@ -658,7 +658,11 @@ public final class Completions {
     return null;
   }
 
-  /** A class by its binary name: of the compile, else loaded with the compile's class loader; null when neither has it. */
+  /**
+   * A class by its binary name: of the compile, else loaded with the compile's class loader, else declared in a source
+   * of the project that the compile did not pull in ({@code new Box.} with {@code Box} in another file of the package,
+   * which the compile resolves only as {@code Box.a}), by its name only; null when none has it.
+   */
   private ClassNode classNamed(String binary) {
     for (ClassNode type : ast.getClassNodes()) {
       if (type.getName().equals(binary)) {
@@ -669,7 +673,7 @@ public final class Completions {
     try {
       return loader == null ? null : ClassHelper.make(Class.forName(binary, false, loader));
     } catch (ClassNotFoundException | LinkageError | SecurityException e) {
-      return null;
+      return sources != null && sources.fileOf(binary) != null ? ClassHelper.makeWithoutCaching(binary) : null;
     }
   }
 
@@ -677,12 +681,23 @@ public final class Completions {
    * The nested classes a class declares itself that the code completed in reaches, by their simple names, as code names
    * them after the class ({@code Map.Entry}): not those of its supertypes, which Groovy does not resolve through it
    * ({@code HashMap.Entry}). A private one only in its own top-level class, as {@link #types} offers it; anonymous,
-   * local, closure and generated classes are left out.
+   * local, closure and generated classes are left out. Those of a class that is neither of the compile nor on its class
+   * path come from the symbol index ({@link SourceLookup#types()}): a class of a source the compile did not pull in.
    */
   private void nestedClasses(ClassNode type, String prefix, Set<String> names) {
     ClassNode outer = type.redirect();
     boolean privates = within != null && GroovyASTUtils.topLevel(within).equals(GroovyASTUtils.topLevel(outer));
-    for (ClassNode nested : declaredClasses(outer, ast)) {
+    List<ClassNode> declared = declaredClasses(outer, ast);
+    if (declared == null) {
+      for (Symbol symbol : sources == null ? List.<Symbol>of() : sources.types()) {
+        String name = symbol.binaryName.startsWith(outer.getName() + "$") ? symbol.binaryName.substring(outer.getName().length() + 1) : "";
+        if (!name.isEmpty() && Character.isLetter(name.charAt(0)) && symbol.named && (privates || !symbol.isPrivate)) {
+          add(name, kind(symbol.kind), null, prefix, names);
+        }
+      }
+      return;
+    }
+    for (ClassNode nested : declared) {
       String name = nested.getName().substring(outer.getName().length() + 1);
       if (!name.isEmpty() && Character.isLetter(name.charAt(0)) && name.indexOf('$') < 0 && (nested.getModifiers() & Opcodes.ACC_SYNTHETIC) == 0
           && accessible(nested.getModifiers(), outer, outer, privates)) {
@@ -693,7 +708,7 @@ public final class Completions {
 
   /**
    * The classes a class declares: a class of the compile its inner classes, a class file the classes it declares (the
-   * JVM keeps them once loaded). None when its class cannot be loaded.
+   * JVM keeps them once loaded). Null when its class cannot be loaded.
    */
   private static List<ClassNode> declaredClasses(ClassNode type, ASTNodeVisitor ast) {
     List<ClassNode> declared = new ArrayList<>();
@@ -712,7 +727,8 @@ public final class Completions {
         }
       }
     } catch (ClassNotFoundException | LinkageError | SecurityException e) {
-      // not on the compile's class path after all, or it does not link: nothing to offer
+      // not on the compile's class path after all, or it does not link
+      return null;
     }
     return declared;
   }
@@ -986,8 +1002,7 @@ public final class Completions {
         return;
       }
       if (simpleName(type.binaryName).startsWith(prefix) && names.add(type.binaryName)) {
-        Completion.Kind kind = type.kind == Symbol.Kind.INTERFACE ? Completion.Kind.INTERFACE : type.kind == Symbol.Kind.ENUM ? Completion.Kind.ENUM : Completion.Kind.CLASS;
-        items.add(classItem(type.binaryName, kind, seen, importAt, -1));
+        items.add(classItem(type.binaryName, kind(type.kind), seen, importAt, -1));
       }
     }
   }
@@ -1149,6 +1164,10 @@ public final class Completions {
 
   private static Completion.Kind kind(ClassNode type) {
     return type.isInterface() ? Completion.Kind.INTERFACE : type.isEnum() ? Completion.Kind.ENUM : Completion.Kind.CLASS;
+  }
+
+  private static Completion.Kind kind(Symbol.Kind kind) {
+    return kind == Symbol.Kind.INTERFACE ? Completion.Kind.INTERFACE : kind == Symbol.Kind.ENUM ? Completion.Kind.ENUM : Completion.Kind.CLASS;
   }
 
   /** The part of a name before the position: what is typed so far. */

@@ -1966,6 +1966,31 @@ class GroovyAnalyzerTest {
     }
   }
 
+  /**
+   * A class of the file's package that another file declares, named nowhere else in the document, is found when a type
+   * still being typed names it ({@code new Box.}), and its nested classes come from the symbol index: the compile never
+   * pulled that file in. Not a private one.
+   */
+  @Test
+  void completionInATypeThatDoesNotResolveFindsAClassOfAnotherFile() throws IOException {
+    index.put("app.Box", write("src/app/Box.groovy", "package app\nclass Box {\n  static class Lid {}\n  private static class Hidden {}\n}\n"));
+    types.add(new Symbol("app.Box", Symbol.Kind.CLASS, null, new Range(1, 0, 4, 1)));
+    types.add(new Symbol("app.Box.Lid", "app.Box$Lid", Symbol.Kind.CLASS, null, new Range(2, 2, 2, 21), true));
+    types.add(new Symbol("app.Box.Hidden", "app.Box$Hidden", Symbol.Kind.CLASS, null, new Range(3, 2, 3, 31), true, true));
+    String path = tmp.resolve("src/app/A.groovy").toString();
+    for (String mode : List.of("", "@groovy.transform.CompileStatic\n")) {
+      String where = mode.isEmpty() ? "dynamic" : "static";
+      Map<String, List<String>> found = new java.util.LinkedHashMap<>();
+      Map<String, List<String>> expected = new java.util.LinkedHashMap<>();
+      for (String line : List.of("def x = new Box.|", "def x = new Box.Li|", "Box.Li| l = null")) {
+        String text = "package app\n" + mode + "class A {\n  void run() {\n    " + line.replace("|", "") + "\n  }\n}\n";
+        found.put(line, labels(complete(path, text, mode.isEmpty() ? 3 : 4, 4 + line.indexOf('|'))));
+        expected.put(line, List.of("Lid"));
+      }
+      assertEquals(expected, found, where);
+    }
+  }
+
   /** On an import line, a nested class of the project is named as Groovy imports it, below its package and its class. */
   @Test
   void importCompletionOffersTheProjectsNestedClasses() {
