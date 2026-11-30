@@ -155,7 +155,7 @@ The keys complete in page code, and go to definition takes you to the map entry.
 
 A key gets its type in one of these ways:
 
-- **From the controller's code**, when the code states the type of the value: a typed variable or parameter, `new`, a cast, or a literal.
+- **From the controller's code**, when the code states the type of the value: a typed variable or parameter, `new`, a cast, or a literal. The server reads the type's name as Groovy reads it in the controller, through the controller's imports and package, so a nested class such as `Map.Entry` works too. When the page's module can't see the controller's classes, for example when the app's controller renders a plugin's page, this is the only way the key gets a type.
 - **By compiling the controller**, when the page's module can see the controller's classes. The server does this once for each version of the controller's text. For a large controller, this takes a few seconds.
 - **For a template**, by compiling the page that renders it. That page must have been compiled with its current text, either because it is open or because it was reached from an open page.
 
