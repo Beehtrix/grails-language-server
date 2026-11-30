@@ -1336,6 +1336,31 @@ class GroovyAnalyzerTest {
     }
   }
 
+  /** A name without a receiver is also one of the enclosing class's extension methods, after the class's own members. */
+  @Test
+  void completionOffersGroovyExtensionMethodsByBareName() {
+    String path = tmp.resolve("src/A.groovy").toString();
+    String body = "class A {\n  int size() { 1 }\n  def run() {\n    INSTANCE\n  }\n  static void go() {\n    STATIC\n  }\n}\n";
+    for (String annotation : List.of("", "@groovy.transform.CompileStatic ")) {
+      String where = annotation.isEmpty() ? "dynamic" : "static";
+      // typed in run, or in the static go; completed at the end of its name
+      BiFunction<String, Boolean, CompletionList> complete = (typed, statics) -> {
+        String text = annotation + body.replace(statics ? "STATIC" : "INSTANCE", typed).replace("INSTANCE", "").replace("STATIC", "");
+        compile(path, text);
+        int name = typed.indexOf(' ') < 0 ? typed.length() : typed.indexOf(' ');
+        return analyzer.completion(new CompileRequest(path, text, lookup, () -> false), statics ? 6 : 3, 4 + name);
+      };
+      CompletionList prin = complete.apply("prin", false);
+      assertTrue(labels(prin).contains("println"), where + ": " + labels(prin));
+      assertEquals("~println", prin.items.stream().filter(c -> c.label.equals("println")).findFirst().orElseThrow().sortText, where);
+      assertTrue(labels(complete.apply("prin 'x'", true)).contains("println"), where + ": a call, in a static method");
+      assertTrue(labels(complete.apply("wit { }", false)).contains("with"), where + ": a call with a closure");
+      CompletionList size = complete.apply("siz", false);
+      assertEquals(List.of("size"), labels(size), where);
+      assertNull(size.items.get(0).sortText, where + ": the class's own size");
+    }
+  }
+
   @Test
   void symbolsAreTheDocumentsDeclarationsOnly() throws IOException {
     String other = write("src/Other.groovy", "class Other { String x }\n");
@@ -1568,7 +1593,7 @@ class GroovyAnalyzerTest {
     assertTrue(labels.stream().noneMatch(label -> label.contains("$")), "no generated names: " + labels);
 
     List<String> bare = labels(complete(path, "class A extends Base {\n  void own() {}\n  def run() {\n    gr\n  }\n}\n", 3, 6));
-    assertEquals(List.of("greet"), bare, "a name in a method: the enclosing class and its supertypes, not their private members");
+    assertEquals(List.of("greet", "grep"), bare, "a name in a method: the enclosing class and its supertypes, not their private members, then Groovy's grep");
   }
 
   /**

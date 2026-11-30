@@ -433,8 +433,8 @@ public final class Completions {
       }
       Set<String> names = new HashSet<>();
       members(type, receiver instanceof ClassExpression, prefix, names);
-      // a call without a receiver (implicitThis, unless the receiver is that call: afterDot) is a name in scope
-      if (!implicitThis || expression == receiver) {
+      // a call without a receiver is a tag in page code
+      if (!implicitThis || !page) {
         extensions(type, receiver instanceof ClassExpression, prefix, names);
       }
     }
@@ -483,11 +483,19 @@ public final class Completions {
     }
   }
 
-  /** Names visible at a node: variables of the enclosing blocks and methods, members of the enclosing classes, classes. */
+  /**
+   * Names visible at a node: variables of the enclosing blocks and methods, members of the enclosing classes, classes,
+   * then the Groovy extension methods of the innermost class, except in page code, where a call without a receiver is a
+   * tag.
+   */
   private void fromScope(ASTNode node, String prefix) {
     Set<String> names = new HashSet<>();
+    ClassNode innermost = null;
     for (ASTNode current = node; current != null; current = ast.getParent(current)) {
       if (current instanceof ClassNode) {
+        if (innermost == null) {
+          innermost = (ClassNode) current;
+        }
         // a domain class's own code calls its finders without a receiver
         if (Gorm.isDomain((ClassNode) current)) {
           finders((ClassNode) current, prefix);
@@ -506,6 +514,10 @@ public final class Completions {
       }
     }
     types(node, prefix, names);
+    // after the classes, so that they keep their room under MAX_ITEMS
+    if (!page && innermost != null) {
+      extensions(innermost, false, prefix, names);
+    }
   }
 
   /**

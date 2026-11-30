@@ -1,6 +1,7 @@
 package io.github.vdassios.grailsls.compile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -575,6 +576,9 @@ abstract class GspTest {
     assertEquals(List.of(app().tag), labels(completion("<p>${NS.}</p>\n", "${NS.")));
     List<String> bareNames = labels(completion("<p>${messa}</p>\n", "${messa"));
     assertTrue(bareNames.contains("message"), bareNames.toString());
+    // a call without a receiver is a tag: no Groovy extension method, as there is outside page code
+    assertFalse(labels(completion("<p>${wit}</p>\n", "${wit")).contains("with"), "a bare name");
+    assertFalse(labels(completion("<p>${inje(0) { a, b -> a }}</p>\n", "${inje")).contains("inject"), "a call");
     // a project taglib's attributes: Grails's own come from sources jars, which a fresh Gradle cache (CI) lacks
     List<String> keys = labels(completion("<p>${NS.TAG(wan)}</p>\n", "${NS.TAG(wan"));
     assertTrue(keys.contains("wanted"), keys.toString());
