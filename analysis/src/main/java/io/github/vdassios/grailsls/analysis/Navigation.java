@@ -34,6 +34,7 @@ import org.codehaus.groovy.ast.AnnotatedNode;
 import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.FieldNode;
 import org.codehaus.groovy.ast.MethodNode;
+import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.PropertyNode;
 import org.codehaus.groovy.ast.Variable;
 
@@ -92,33 +93,59 @@ public final class Navigation {
     if (definition == null) {
       definition = Gorm.described(offsetNode, ast, text, line, column);
     }
-    String content = definition == null ? null : signature(definition, ast);
-    if (content == null) {
+    if (!(definition instanceof ClassNode || definition instanceof MethodNode || definition instanceof Variable)) {
       return null;
     }
-    StringBuilder markdown = new StringBuilder("```groovy\n").append(content).append("\n```");
-    String documentation = documentation(definition, lookup);
-    if (documentation != null) {
-      markdown.append("\n\n---\n\n").append(documentation);
+    Described described = describe(definition, ast, lookup);
+    StringBuilder markdown = new StringBuilder("```groovy\n").append(described.signature).append("\n```");
+    if (described.documentation != null) {
+      markdown.append("\n\n---\n\n").append(described.documentation);
     }
     return markdown.toString();
   }
 
+  /** What hover, signature help and completion show of a declaration. */
+  static final class Described {
+    /** As source writes it, or null when it is no class, method or variable. */
+    final String signature;
+    /** A method's parameters as signature help labels them; empty for anything else. */
+    final List<String> parameters;
+    /** Markdown, or null. */
+    final String documentation;
+
+    private Described(String signature, List<String> parameters, String documentation) {
+      this.signature = signature;
+      this.parameters = parameters;
+      this.documentation = documentation;
+    }
+  }
+
   /**
-   * The documentation of a declaration as markdown, or null: the Groovydoc on its node (Groovy 3 and later, the
-   * compile's sources), what GORM documents, else the comment before it in its source text (class files with a source
-   * on disk, and the compile's sources on Groovy 2.5).
+   * A declaration's signature, parameters and documentation. The documentation is the Groovydoc on its node (Groovy 3
+   * and later, the compile's sources), what GORM documents, else the comment before it in its source text (class files
+   * with a source on disk, and the compile's sources on Groovy 2.5). A method read from a class file, which names its
+   * parameters {@code argN} or {@code paramN}, gets their names from that same source text.
    */
-  static String documentation(ASTNode declaration, SourceLookup lookup) {
+  static Described describe(ASTNode declaration, ASTNodeVisitor ast, SourceLookup lookup) {
     String documentation = declaration instanceof AnnotatedNode ? GroovydocUtils.markdown((AnnotatedNode) declaration) : null;
     if (documentation == null) {
       documentation = Gorm.documentation(declaration);
     }
-    if (documentation == null) {
-      ClassFileSource source = ClassFileSource.of(declaration, lookup);
-      documentation = source == null ? null : source.documentation;
+    ClassFileSource source = documentation == null ? ClassFileSource.of(declaration, lookup) : null;
+    if (source != null) {
+      documentation = source.documentation;
     }
-    return documentation;
+    if (!(declaration instanceof MethodNode)) {
+      return new Described(signature(declaration, ast), List.of(), documentation);
+    }
+    MethodNode method = (MethodNode) declaration;
+    Parameter[] parameters = method.getParameters();
+    List<String> names = source == null || source.parameters == null || source.parameters.size() != parameters.length ? null : source.parameters;
+    List<String> labels = new ArrayList<>();
+    for (int i = 0; i < parameters.length; i++) {
+      labels.add(GroovyNodeToStringUtils.parameterToString(parameters, i, ast, names));
+    }
+    return new Described(GroovyNodeToStringUtils.methodToString(method, ast, names), labels, documentation);
   }
 
   public static List<Symbol> symbols(ASTNodeVisitor ast, URI document) {

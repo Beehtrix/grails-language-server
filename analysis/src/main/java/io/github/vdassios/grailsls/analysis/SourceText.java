@@ -18,16 +18,32 @@ import io.github.vdassios.grailsls.api.Range;
  * with an unbalanced brace.
  */
 final class SourceText {
-  /** A declaration's name, and the documentation comment before it (as written, with its delimiters) or null. */
+  /**
+   * A declaration's name, the documentation comment before it (as written, with its delimiters) or null, and a method's
+   * parameter names or null.
+   */
   static final class Found {
     final Range range;
     final String comment;
+    /**
+     * The names of a method's parameters, one for each wanted parameter type: those a Groovy default argument's overload
+     * leaves out are not there. Null when the member is no method, or its parameters do not add up to the wanted ones.
+     */
+    final List<String> parameters;
 
     Found(Range range, String comment) {
+      this(range, comment, null);
+    }
+
+    Found(Range range, String comment, List<String> parameters) {
       this.range = range;
       this.comment = comment;
+      this.parameters = parameters;
     }
   }
+
+  /** A parameter's name: the last name before its default value, if any, and any {@code []} after it (Java's {@code int a[]}). */
+  private static final Pattern PARAMETER_NAME = Pattern.compile("(\\p{javaJavaIdentifierStart}\\p{javaJavaIdentifierPart}*)\\s*(?:\\[\\s*\\]\\s*)*$");
 
   private static final Set<String> NOT_BEFORE_A_DECLARATION = Set.of("new", "return", "throw", "else", "case", "assert", "in", "instanceof");
 
@@ -95,8 +111,51 @@ final class SourceText {
     }
     String className = classes.get(classes.size() - 1);
     int declared = member == null ? -1 : method ? method(member, member.equals(className), parameterTypes, from, to, depth) : field(member, from, to, depth);
-    return declared < 0 ? new Found(range(name, className.length()), member == null ? comment(name) : null)
-        : new Found(range(declared, member.length()), comment(declared));
+    if (declared < 0) {
+      return new Found(range(name, className.length()), member == null ? comment(name) : null);
+    }
+    return new Found(range(declared, member.length()), comment(declared), method ? parameterNames(declared, parameterTypes.size(), to) : null);
+  }
+
+  /**
+   * The names of the parameters of the method declared at an offset, as many as {@code count}: Groovy makes the overloads
+   * of a method with default arguments by leaving those parameters out from the right. Null when they do not add up.
+   */
+  private List<String> parameterNames(int declared, int count, int to) {
+    int open = code.indexOf('(', declared);
+    int close = next(')', open + 1, to, parens[open] + 1, true);
+    List<String> parameters = parameters(open + 1, close < 0 ? to : close);
+    for (int i = parameters.size() - 1; i >= 0 && parameters.size() > count; i--) {
+      if (defaultValue(parameters.get(i)) >= 0) {
+        parameters.remove(i);
+      }
+    }
+    if (parameters.size() != count) {
+      return null;
+    }
+    List<String> names = new ArrayList<>();
+    for (String parameter : parameters) {
+      int value = defaultValue(parameter);
+      Matcher name = PARAMETER_NAME.matcher(value < 0 ? parameter : parameter.substring(0, value));
+      if (!name.find()) {
+        return null;
+      }
+      names.add(name.group(1));
+    }
+    return names;
+  }
+
+  /** Where a parameter's default value starts ({@code =}), or -1: not an annotation's {@code value = ...}. */
+  private static int defaultValue(String parameter) {
+    int depth = 0;
+    for (int i = 0; i < parameter.length(); i++) {
+      char c = parameter.charAt(i);
+      depth += c == '(' ? 1 : c == ')' && depth > 0 ? -1 : 0;
+      if (c == '=' && depth == 0) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   private int method(String name, boolean constructor, List<String> parameterTypes, int from, int to, int depth) {
@@ -113,7 +172,7 @@ final class SourceText {
       int close = next(')', open + 1, to, parens[open] + 1, true);
       List<String> parameters = parameters(open + 1, close < 0 ? to : close);
       // a Groovy parameter with a default value may be left out: the class file has an overload without it
-      long required = parameters.stream().filter(parameter -> parameter.indexOf('=') < 0).count();
+      long required = parameters.stream().filter(parameter -> defaultValue(parameter) < 0).count();
       boolean fits = required <= parameterTypes.size() && parameterTypes.size() <= parameters.size();
       int score = fits ? 1000 : -Math.abs(parameters.size() - parameterTypes.size()) * 10;
       for (int i = 0; i < Math.min(parameters.size(), parameterTypes.size()); i++) {

@@ -20,6 +20,7 @@
 package io.github.vdassios.grailsls.analysis;
 
 import java.lang.reflect.Modifier;
+import java.util.List;
 
 import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassNode;
@@ -74,17 +75,29 @@ public class GroovyNodeToStringUtils {
 	}
 
 	public static String constructorToString(ConstructorNode constructorNode, ASTNodeVisitor ast) {
+		return constructorToString(constructorNode, ast, null);
+	}
+
+	private static String constructorToString(ConstructorNode constructorNode, ASTNodeVisitor ast, List<String> names) {
 		StringBuilder builder = new StringBuilder();
 		builder.append(sourceName(constructorNode.getDeclaringClass().getName()));
 		builder.append("(");
-		builder.append(parametersToString(constructorNode.getParameters(), ast));
+		builder.append(parametersToString(constructorNode.getParameters(), ast, names));
 		builder.append(")");
 		return builder.toString();
 	}
 
 	public static String methodToString(MethodNode methodNode, ASTNodeVisitor ast) {
+		return methodToString(methodNode, ast, null);
+	}
+
+	/**
+	 * A method as hover shows it, with its parameters named {@code names} (one for each, as its source names them) when
+	 * not null, rather than as its node names them.
+	 */
+	static String methodToString(MethodNode methodNode, ASTNodeVisitor ast, List<String> names) {
 		if (methodNode instanceof ConstructorNode) {
-			return constructorToString((ConstructorNode) methodNode, ast);
+			return constructorToString((ConstructorNode) methodNode, ast, names);
 		}
 		StringBuilder builder = new StringBuilder();
 		if (methodNode.isPublic()) {
@@ -113,24 +126,36 @@ public class GroovyNodeToStringUtils {
 		builder.append(" ");
 		builder.append(methodNode.getName());
 		builder.append("(");
-		builder.append(parametersToString(methodNode.getParameters(), ast));
+		builder.append(parametersToString(methodNode.getParameters(), ast, names));
 		builder.append(")");
 		return builder.toString();
 	}
 
 	public static String parametersToString(Parameter[] params, ASTNodeVisitor ast) {
+		return parametersToString(params, ast, null);
+	}
+
+	private static String parametersToString(Parameter[] params, ASTNodeVisitor ast, List<String> names) {
 		StringBuilder builder = new StringBuilder();
 		for (int i = 0; i < params.length; i++) {
 			if (i > 0) {
 				builder.append(", ");
 			}
-			Parameter paramNode = params[i];
-			builder.append(variableToString(paramNode, ast));
+			builder.append(parameterToString(params, i, ast, names));
 		}
 		return builder.toString();
 	}
 
+	/** A method's parameter as signature help labels it: named as in {@code names} when not null. */
+	static String parameterToString(Parameter[] params, int index, ASTNodeVisitor ast, List<String> names) {
+		return variableToString(params[index], ast, names == null ? params[index].getName() : names.get(index));
+	}
+
 	public static String variableToString(Variable variable, ASTNodeVisitor ast) {
+		return variableToString(variable, ast, variable.getName());
+	}
+
+	private static String variableToString(Variable variable, ASTNodeVisitor ast, String name) {
 		StringBuilder builder = new StringBuilder();
 		PropertyNode property = variable instanceof FieldNode ? propertyOf((FieldNode) variable) : null;
 		if (property != null) {
@@ -164,7 +189,7 @@ public class GroovyNodeToStringUtils {
 		}
 		builder.append(typeToString(varType));
 		builder.append(" ");
-		builder.append(variable.getName());
+		builder.append(name);
 		return builder.toString();
 	}
 

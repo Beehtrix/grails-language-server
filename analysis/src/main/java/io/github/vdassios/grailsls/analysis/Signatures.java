@@ -27,7 +27,6 @@ import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
 import org.codehaus.groovy.ast.MethodNode;
-import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.expr.ArgumentListExpression;
 import org.codehaus.groovy.ast.expr.ClassExpression;
 import org.codehaus.groovy.ast.expr.ClosureExpression;
@@ -82,11 +81,8 @@ public final class Signatures {
     }
     List<SignatureHelp.Signature> signatures = new ArrayList<>();
     for (MethodNode method : methods) {
-      List<String> parameters = new ArrayList<>();
-      for (Parameter parameter : method.getParameters()) {
-        parameters.add(GroovyNodeToStringUtils.variableToString(parameter, ast));
-      }
-      signatures.add(new SignatureHelp.Signature(GroovyNodeToStringUtils.methodToString(method, ast), parameters, Navigation.documentation(method, lookup)));
+      Navigation.Described described = Navigation.describe(method, ast, lookup);
+      signatures.add(new SignatureHelp.Signature(described.signature, described.parameters, described.documentation));
     }
     int activeParameter = arguments instanceof ArgumentListExpression ? activeParameter(arguments.getExpressions(), line, column) : 0;
     MethodNode best = GroovyASTUtils.getMethodFromCallExpression(call, methods, ast, activeParameter);

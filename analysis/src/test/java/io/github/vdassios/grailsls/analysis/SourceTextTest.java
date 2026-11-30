@@ -130,6 +130,37 @@ class SourceTextTest {
   }
 
   @Test
+  void aMethodsParameterNamesAreRead() {
+    String java = String.join("\n",
+        "class Ext {",
+        "  static int[] sum(int[] self, final int... more) { return self; }",
+        "  static <T> T fold(Iterable<T> self, @ClosureParams(value = FromString.class, options = \"T\") Closure<T> closure) { return null; }",
+        "  static void old(String self, int cells[]) {}",
+        "  static void each(Object self, @ClosureParams(value = FromString.class) Closure c) {}",
+        "  static void each(Object self) {}",
+        "}",
+        "");
+    assertEquals("5:14", at(java, List.of("Ext"), "each", true, List.of("Object")), "an annotation's value is no default: not the closure's overload");
+    assertEquals(List.of("self", "more"), new SourceText(java).find(List.of("Ext"), "sum", true, List.of("int", "int")).parameters);
+    assertEquals(List.of("self", "closure"), new SourceText(java).find(List.of("Ext"), "fold", true, List.of("Iterable", "Closure")).parameters,
+        "not the annotation's value");
+    assertEquals(List.of("self", "cells"), new SourceText(java).find(List.of("Ext"), "old", true, List.of("String", "int")).parameters);
+    String groovy = String.join("\n",
+        "class Ext {",
+        "  static head(self, int n = 5, Closure c = { a, b -> a }) { self }",
+        "  def size",
+        "}",
+        "");
+    SourceText text = new SourceText(groovy);
+    assertEquals(List.of("self", "n", "c"), text.find(List.of("Ext"), "head", true, List.of("Object", "int", "Closure")).parameters);
+    assertEquals(List.of("self", "n"), text.find(List.of("Ext"), "head", true, List.of("Object", "int")).parameters,
+        "a default argument's overload: from the right");
+    assertEquals(List.of("self"), text.find(List.of("Ext"), "head", true, List.of("Object")).parameters);
+    assertNull(text.find(List.of("Ext"), "head", true, List.of("Object", "int", "Closure", "int")).parameters, "more than declared");
+    assertNull(text.find(List.of("Ext"), "size", false, List.of()).parameters, "no method");
+  }
+
+  @Test
   void aListLiteralsItemsAndASlashyStringHideNoDeclaration() {
     String groovy = String.join("\n",
         "class Lists {",

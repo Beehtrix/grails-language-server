@@ -257,8 +257,8 @@ public final class Completions {
 
   /** Signature and documentation of a declaration. */
   public static CompletionDetail detail(ASTNode declaration, ASTNodeVisitor ast, SourceLookup lookup) {
-    String documentation = Navigation.documentation(declaration, lookup);
-    return new CompletionDetail(Navigation.signature(declaration, ast), documentation);
+    Navigation.Described described = Navigation.describe(declaration, ast, lookup);
+    return new CompletionDetail(described.signature, described.documentation);
   }
 
   private void populate(ASTNode offsetNode, int line, int column, String text) {

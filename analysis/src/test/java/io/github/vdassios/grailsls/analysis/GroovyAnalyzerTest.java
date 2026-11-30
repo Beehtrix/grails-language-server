@@ -866,8 +866,36 @@ class GroovyAnalyzerTest {
       documented.add(signature.label + ": " + signature.documentation);
     }
     assertEquals(2, documented.size(), documented.toString());
-    assertTrue(documented.contains("public boolean startsWith(String arg0): Whether it starts with `prefix`."), documented.toString());
-    assertTrue(documented.contains("public boolean startsWith(String arg0, int arg1): The same, from an offset."), documented.toString());
+    assertTrue(documented.contains("public boolean startsWith(String prefix): Whether it starts with `prefix`."), documented.toString());
+    assertTrue(documented.contains("public boolean startsWith(String prefix, int offset): The same, from an offset."), documented.toString());
+  }
+
+  /**
+   * A Groovy extension method, read from the type checker's cache, names its parameters {@code argN}. Signature help,
+   * hover and completion name them as the extension class's source does, without its first.
+   */
+  @Test
+  void anExtensionMethodShowsTheParameterNamesOfItsSource() throws IOException {
+    classSources.put("org.codehaus.groovy.runtime.DefaultGroovyMethods", write("groovy/org/codehaus/groovy/runtime/DefaultGroovyMethods.java",
+        "package org.codehaus.groovy.runtime;\n\npublic class DefaultGroovyMethods {\n"
+        + "  /** The first {@code num} elements. */\n  public static <T> List<T> take(List<T> self, int num) { return null; }\n"
+        + "  public static <T, U, V> U inject(Collection<T> self, U initialValue,\n"
+        + "      @ClosureParams(value = FromString.class, options = \"U,T\") Closure<V> closure) { return null; }\n}\n"));
+    String path = tmp.resolve("A.groovy").toString();
+    String body = "class A {\n  def run(List<Integer> nums) {\n    nums.take(1)\n    nums.inject(0, { a, b -> a })\n  }\n}\n";
+    for (String text : List.of(body, "@groovy.transform.CompileStatic " + body)) {
+      String where = text == body ? "dynamic" : "static";
+      compile(path, text);
+      SignatureHelp take = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), 2, 14);
+      assertEquals(List.of("public <T> List<T> take(int num)"), labels(take), where);
+      assertEquals(List.of("int num"), take.signatures.get(0).parameters, where);
+      assertEquals("public <T> List<T> take(int num)", analyzer.hover(path, 2, 10).split("\n")[1], where);
+      SignatureHelp inject = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), 3, 18);
+      assertTrue(inject.signatures.get(inject.activeSignature).label.matches(".* inject\\(U initialValue, Closure<V> closure\\)"), where + ": " + labels(inject));
+      String completed = (text == body ? "" : "@groovy.transform.CompileStatic ") + "class A {\n  def run(List<Integer> nums) {\n    nums.ta\n  }\n}\n";
+      Completion item = complete(path, completed, 2, 11).items.stream().filter(c -> c.label.equals("take")).findFirst().orElseThrow();
+      assertEquals("public <T> List<T> take(int num)", analyzer.resolveCompletion(path, item.id).detail, where);
+    }
   }
 
   /**

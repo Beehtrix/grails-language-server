@@ -264,9 +264,12 @@ abstract class ArtefactMembersTest {
       hovers.put("controller render", hover(workspace, app().controller, "render(", 1));
       hovers.put("service log", hover(workspace, app().service, "log.info", 1));
       hovers.put("taglib out", hover(workspace, app().taglib, "out <<", 1));
-      // Groovy 4's class files keep parameter names
-      String render = app().fixture.equals("grails4") ? "public void render(Map param1)" : "public void render(Map argMap)";
-      assertEquals(Map.of("controller render", render, "service log", "private static final Logger log", "taglib out", "public GrailsPrintWriter getOut()"), hovers);
+      // Groovy 4's class files keep parameter names; Grails 4's are named from its sources jar, which a fresh Gradle cache (CI) lacks
+      String render = hovers.get("controller render");
+      List<String> renders = app().fixture.equals("grails4") ? List.of("public void render(Map argMap)", "public void render(Map param1)") : List.of("public void render(Map argMap)");
+      assertTrue(renders.contains(render), render);
+      hovers.remove("controller render");
+      assertEquals(Map.of("service log", "private static final Logger log", "taglib out", "public GrailsPrintWriter getOut()"), hovers);
     }
   }
 

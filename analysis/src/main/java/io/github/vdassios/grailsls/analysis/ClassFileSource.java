@@ -38,11 +38,18 @@ final class ClassFileSource {
   final Range range;
   /** Markdown of the declaration's documentation comment, or null. */
   final String documentation;
+  /**
+   * The names its source gives a method's parameters, for the class files that name them {@code argN} or
+   * {@code paramN}: one for each of the node's parameters (an extension method's without its first). Null for a member
+   * of the compile's own sources, which has its names, and when the source's parameters do not add up.
+   */
+  final List<String> parameters;
 
-  private ClassFileSource(String path, Range range, String documentation) {
+  private ClassFileSource(String path, Range range, String documentation, List<String> parameters) {
     this.path = path;
     this.range = range;
     this.documentation = documentation;
+    this.parameters = parameters;
   }
 
   /**
@@ -50,7 +57,8 @@ final class ClassFileSource {
    * the workspace's when the compile read the class from its class file.
    */
   static ClassFileSource of(ASTNode node, SourceLookup lookup) {
-    if (node instanceof ExtensionMethodNode) {
+    boolean extension = node instanceof ExtensionMethodNode;
+    if (extension) {
       // a Groovy extension method: the static method of its extension class, with the receiver as first parameter
       node = ((ExtensionMethodNode) node).getExtensionMethodNode();
     }
@@ -121,9 +129,11 @@ final class ClassFileSource {
     }
     if (found == null) {
       // the file is the class's all the same (a class the scan does not see): its start
-      return new ClassFileSource(path, new Range(0, 0, 0, 0), null);
+      return new ClassFileSource(path, new Range(0, 0, 0, 0), null, null);
     }
-    return new ClassFileSource(path, found.range, found.comment == null ? null : Javadoc.markdown(found.comment));
+    List<String> parameters = owner.getModule() != null || found.parameters == null ? null
+        : extension ? found.parameters.subList(1, found.parameters.size()) : found.parameters;
+    return new ClassFileSource(path, found.range, found.comment == null ? null : Javadoc.markdown(found.comment), parameters);
   }
 
   /**
