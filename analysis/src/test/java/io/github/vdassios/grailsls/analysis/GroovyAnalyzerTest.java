@@ -1168,6 +1168,40 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * Groovy reads {@code x.class} as {@code x.getClass()}, on a primitive too, except on a Map, where it reads the key
+   * {@code class}: in dynamic code, and in static code from Groovy 3. Static code on Groovy 2.5 calls {@code getClass()}
+   * on a Map as well. {@code String.class} is a class literal.
+   */
+  @Test
+  void xDotClassShowsGetClass() {
+    String path = tmp.resolve("C.groovy").toString();
+    String call = "    def a = [s.class, x.class, m.class, l.class, o.class, this.class, s?.class, String.class, lhm.class]";
+    List<String> needles = List.of("s.class", "x.class", "m.class", "l.class", "o.class", "this.class", "s?.class", "String.class", "lhm.class");
+    boolean groovy25 = groovy.lang.GroovySystem.getVersion().startsWith("2.");
+    for (String mode : List.of("// dynamic", "@groovy.transform.CompileStatic")) {
+      String text = mode + "\nclass C {\n  def run(String s, int x, Map m, List l, Object o) {\n    def lhm = new LinkedHashMap()\n" + call + "\n  }\n}\n";
+      assertEquals(List.of(), errors(compile(path, text)), mode);
+      Map<String, String> found = new java.util.LinkedHashMap<>();
+      for (String needle : needles) {
+        String hover = analyzer.hover(path, 4, call.indexOf(needle) + needle.length() - 1);
+        found.put(needle, hover == null ? null
+            : java.util.Arrays.stream(hover.split("\n")).skip(1).filter(line -> !line.startsWith("package ")).findFirst().orElse(null));
+      }
+      Map<String, String> expected = new java.util.LinkedHashMap<>();
+      for (String needle : needles) {
+        expected.put(needle, "public final Class<?> getClass()");
+      }
+      expected.put("String.class", "public class String");
+      // a Map reads the key class, but static code on Groovy 2.5 calls getClass()
+      if (!(groovy25 && mode.startsWith("@"))) {
+        expected.put("m.class", null);
+        expected.put("lhm.class", null);
+      }
+      assertEquals(expected, found, mode);
+    }
+  }
+
+  /**
    * Groovy 2.5 parses {@code this} to one shared node, also used by the {@code previous()} and {@code next()} it
    * generates for every enum (and, in a Grails controller, by every implicit-this call in an action). Its parent in
    * the node lookup is wherever it was visited last: here the enum after the class.

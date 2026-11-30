@@ -198,7 +198,10 @@ public class GroovyASTUtils {
                 }
                 FieldNode field = GroovyASTUtils.getFieldFromExpression(propertyExpression, astVisitor);
                 PropertyNode held = field == null ? null : classFileProperty(field);
-                return held != null ? held : field;
+                if (held != null || field != null) {
+                    return held != null ? held : field;
+                }
+                return propertyExpression.getProperty() == node ? classGetter(propertyExpression, astVisitor) : null;
             }
         } else if (node instanceof VariableExpression) {
             VariableExpression variableExpression = (VariableExpression) node;
@@ -215,6 +218,26 @@ public class GroovyASTUtils {
             return node;
         }
         return null;
+    }
+
+    /**
+     * The method {@code x.class} calls, or null. Groovy reads it as {@code x.getClass()}, on a primitive too, except on
+     * a Map, where it reads the key {@code class}. Static code names the method it calls: Groovy 2.5 and 3 keep the
+     * property read (on 2.5, a Map's too), and from Groovy 4 a call replaces it.
+     */
+    private static MethodNode classGetter(PropertyExpression expression, ASTNodeVisitor astVisitor) {
+        if (!"class".equals(expression.getPropertyAsString())) {
+            return null;
+        }
+        Object target = expression.getNodeMetaData(StaticTypesMarker.DIRECT_METHOD_CALL_TARGET);
+        if (target instanceof MethodNode) {
+            return (MethodNode) target;
+        }
+        ClassNode receiver = getTypeOfReceiver(expression.getObjectExpression(), expression, astVisitor);
+        if (receiver != null && (receiver.equals(ClassHelper.MAP_TYPE) || receiver.implementsInterface(ClassHelper.MAP_TYPE))) {
+            return null;
+        }
+        return ClassHelper.OBJECT_TYPE.getMethod("getClass", Parameter.EMPTY_ARRAY);
     }
 
     /**
