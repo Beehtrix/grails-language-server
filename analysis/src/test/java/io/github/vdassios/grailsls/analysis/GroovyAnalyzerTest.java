@@ -1894,6 +1894,47 @@ class GroovyAnalyzerTest {
     }
   }
 
+  /**
+   * In a type that the compile resolved, after a class name and a dot, only that class's nested classes come: no
+   * statics, and no class names of the file's scope.
+   */
+  @Test
+  void completionInATypeOffersOnlyNestedClasses() {
+    String path = tmp.resolve("src/app/A.groovy").toString();
+    for (String mode : List.of("", "@groovy.transform.CompileStatic\n")) {
+      String where = mode.isEmpty() ? "dynamic" : "static";
+      String text = "package app\n" + mode + "class A {\n  static class Outer {\n    static class Mid {\n      static class In<T> {}\n    }\n    static int count\n  }\n"
+          + "  Map.Entry<String, Integer> field\n"
+          + "  Map.Entry<String, Integer> ret(Map<String, Integer> map, Map.Entry<String, Integer> pe) {\n"
+          + "    Map.Entry<String, Integer> e = pe\n"
+          + "    Outer.Mid.In<Integer> deep = new Outer.Mid.In<Integer>()\n"
+          + "    List<Map.Entry<String, Integer>> list = [e]\n"
+          + "    def c = (Map.Entry) e\n"
+          + "    boolean b = e instanceof Map.Entry\n"
+          + "    Thread.State st = Thread.State.NEW\n"
+          + "    e\n  }\n}\nclass B extends A.Outer.Mid {}\n";
+      Map<String, List<String>> found = new java.util.LinkedHashMap<>();
+      for (String needle : List.of("Map.|Entry<String, Integer> field", "Map.|Entry<String, Integer> ret", "Map.En|try<String, Integer> pe", "Map.|Entry<String, Integer> e =",
+          "Outer.|Mid.In<Integer> deep", "Outer.Mid.|In<Integer> deep", "new Outer.|Mid", "new Outer.Mid.I|n", "List<Map.|Entry", "(Map.|Entry)", "instanceof Map.|Entry",
+          "Thread.|State st", "extends A.Outer.|Mid")) {
+        int offset = text.indexOf(needle.replace("|", ""));
+        assertTrue(offset >= 0 && text.indexOf(needle.replace("|", ""), offset + 1) < 0, needle);
+        String before = text.substring(0, offset + needle.indexOf('|'));
+        int line = before.split("\n", -1).length - 1;
+        found.put(needle, labels(complete(path, text, line, before.length() - before.lastIndexOf('\n') - 1)));
+      }
+      Map<String, List<String>> expected = new java.util.LinkedHashMap<>();
+      for (String needle : found.keySet()) {
+        expected.put(needle, needle.contains("Outer.|Mid") ? List.of("Mid") : needle.contains("Mid.") ? List.of("In") : List.of("Entry"));
+      }
+      // Thread's nested classes depend on the JDK
+      List<String> thread = found.remove("Thread.|State st");
+      expected.remove("Thread.|State st");
+      assertEquals(expected, found, where);
+      assertTrue(thread.containsAll(List.of("State", "UncaughtExceptionHandler")) && !thread.contains("currentThread"), where + ": " + thread);
+    }
+  }
+
   /** On an import line, a nested class of the project is named as Groovy imports it, below its package and its class. */
   @Test
   void importCompletionOffersTheProjectsNestedClasses() {

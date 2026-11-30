@@ -34,19 +34,26 @@ import java.util.regex.Pattern;
 import org.codehaus.groovy.ast.ASTNode;
 import org.codehaus.groovy.ast.ClassHelper;
 import org.codehaus.groovy.ast.ClassNode;
+import org.codehaus.groovy.ast.CodeVisitorSupport;
+import org.codehaus.groovy.ast.GenericsType;
 import org.codehaus.groovy.ast.FieldNode;
 import org.codehaus.groovy.ast.ImportNode;
 import org.codehaus.groovy.ast.MethodNode;
 import org.codehaus.groovy.ast.ModuleNode;
+import org.codehaus.groovy.ast.Parameter;
 import org.codehaus.groovy.ast.PropertyNode;
 import org.codehaus.groovy.ast.Variable;
 import org.codehaus.groovy.ast.VariableScope;
+import org.codehaus.groovy.ast.expr.BinaryExpression;
+import org.codehaus.groovy.ast.expr.CastExpression;
 import org.codehaus.groovy.ast.expr.ClassExpression;
 import org.codehaus.groovy.ast.expr.ClosureExpression;
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression;
+import org.codehaus.groovy.ast.expr.DeclarationExpression;
 import org.codehaus.groovy.ast.expr.Expression;
 import org.codehaus.groovy.ast.expr.MethodCallExpression;
 import org.codehaus.groovy.ast.expr.PropertyExpression;
+import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
 import org.codehaus.groovy.ast.stmt.BlockStatement;
 import org.codehaus.groovy.ast.stmt.Statement;
@@ -457,23 +464,101 @@ public final class Completions {
   }
 
   /**
-   * A class name the compile resolved, with the position after a dot in it ({@code Map.En|try}, {@code Thread.|State.NEW}):
-   * the class written before the dot, as after a class name and a dot ({@link #fromClass}). ResolveVisitor turns such a
-   * name into one class expression, whose position Groovy 6 gives for its last part only, so the part before the dot
-   * is read from the text ({@link #qualifier}). False when the node is no class name or the position is in its first
-   * part.
+   * A class name the compile resolved, with the position after a dot in it ({@code Map.En|try}): the class written
+   * before the dot ({@link #qualifier}). Where code may name only a class ({@link #typeAt}), its nested classes; in an
+   * expression ({@code Thread.|State.NEW}), what code names after it ({@link #fromClass}). ResolveVisitor turns a class
+   * name in an expression into one class expression, whose position Groovy 6 gives for its last part only, so the part
+   * before the dot is read from the text. False when there is no such name at the position, or the position is in its
+   * first part.
    */
   private boolean fromClassName(ASTNode offsetNode, int line, int column, String text) {
-    if (!(offsetNode instanceof ClassExpression) || text == null) {
+    if (text == null) {
       return false;
     }
+    ClassNode type = typeAt(offsetNode, line, column);
+    boolean classesOnly = type != null;
+    if (type == null && offsetNode instanceof ClassExpression) {
+      type = ((ClassExpression) offsetNode).getType();
+    }
     String before = new Lines(text).before(line, column);
-    ClassNode outer = qualifier(((ClassExpression) offsetNode).getType(), before);
+    ClassNode outer = type == null ? null : qualifier(type, before);
     if (outer == null) {
       return false;
     }
-    fromClass(outer, typedName(before));
+    if (classesOnly) {
+      nestedClasses(outer, typedName(before), new HashSet<>());
+    } else {
+      fromClass(outer, typedName(before));
+    }
     return true;
+  }
+
+  /**
+   * The type written at a position where code may name only a class: a variable's in its declaration, a field's, a
+   * property's, a parameter's, a method's return type, the class of {@code new}, of a cast, after {@code instanceof},
+   * a supertype, and the type arguments of each. Null elsewhere, and where the type has no position.
+   */
+  private ClassNode typeAt(ASTNode node, int line, int column) {
+    ASTNode parent = ast.getParent(node);
+    if (node instanceof ClassExpression) {
+      String operator = parent instanceof BinaryExpression ? ((BinaryExpression) parent).getOperation().getText() : "";
+      return operator.endsWith("instanceof") && ((BinaryExpression) parent).getRightExpression() == node ? ((ClassExpression) node).getType() : null;
+    }
+    List<ClassNode> written = new ArrayList<>();
+    if (node instanceof DeclarationExpression) {
+      Expression left = ((DeclarationExpression) node).getLeftExpression();
+      for (Expression variable : left instanceof TupleExpression ? ((TupleExpression) left).getExpressions() : List.of(left)) {
+        if (variable instanceof VariableExpression) {
+          written.add(((VariableExpression) variable).getOriginType());
+        }
+      }
+    } else if (node instanceof FieldNode || node instanceof PropertyNode || node instanceof Parameter) {
+      written.add(((Variable) node).getOriginType());
+    } else if (node instanceof MethodNode) {
+      written.add(((MethodNode) node).getReturnType());
+    } else if (node instanceof ConstructorCallExpression) {
+      written.add(((Expression) node).getType());
+    } else if (node instanceof ClassNode && parent instanceof ClassNode) {
+      written.add((ClassNode) node);
+    }
+    if (node instanceof Expression || node instanceof Statement) {
+      // on Groovy 2.5 a cast's position does not hold its type's, so the node found is the one holding the cast
+      node.visit(new CodeVisitorSupport() {
+        @Override
+        public void visitCastExpression(CastExpression cast) {
+          written.add(cast.getType());
+          super.visitCastExpression(cast);
+        }
+      });
+    }
+    for (ClassNode type : written) {
+      ClassNode found = containing(type, line, column);
+      if (found != null) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  /** The type, or one of its type arguments at any depth, whose written name holds the position; null when none does. */
+  private static ClassNode containing(ClassNode type, int line, int column) {
+    if (type == null) {
+      return null;
+    }
+    for (GenericsType generic : type.getGenericsTypes() == null ? new GenericsType[0] : type.getGenericsTypes()) {
+      List<ClassNode> arguments = new ArrayList<>();
+      arguments.add(generic.getType());
+      arguments.add(generic.getLowerBound());
+      arguments.addAll(generic.getUpperBounds() == null ? List.of() : List.of(generic.getUpperBounds()));
+      for (ClassNode argument : arguments) {
+        ClassNode found = argument == type ? null : containing(argument, line, column);
+        if (found != null) {
+          return found;
+        }
+      }
+    }
+    Range range = NodeRanges.of(type);
+    return range != null && NodeRanges.contains(range, line, column) ? type : null;
   }
 
   /** The name being typed at the end of a line's text before a position: the identifier characters there. */
