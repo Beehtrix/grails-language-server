@@ -2106,6 +2106,52 @@ class GroovyAnalyzerTest {
   }
 
   /**
+   * In dynamic code, hover and definition pick the overload Groovy's runtime calls when the arguments' types are known:
+   * an argument is boxed, as Groovy passes it, and {@code null} takes the most general parameter. A call that leaves out
+   * a default argument is matched against the overload Groovy makes for it, and a class file's bridge method is never
+   * picked. An argument of unknown type keeps the best match by the declared types.
+   */
+  @Test
+  void dynamicCodePicksTheOverloadTheRuntimeCalls() {
+    String path = tmp.resolve("A.groovy").toString();
+    String text = "class A {\n  static int read(Map options = [:], File file) { 1 }\n  static int read(Map options = [:], String name) { 2 }\n"
+        + "  static int read(Map options = [:], URL url) { 3 }\n  static String f(Integer x) { 'Integer' }\n  static String f(Object x) { 'Object' }\n"
+        + "  static String k(String x) { 'String' }\n  static String k(Object x) { 'Object' }\n  static Object some() { 1 }\n"
+        + "  static String c(Class x) { 'Class' }\n  static String c(String x) { 'String' }\n  static String l(Object x) { 'Object' }\n  static String l(List x) { 'List' }\n"
+        + "  def run(String name, File file) {\n    int x = 3\n    Integer y = 1\n    List<Integer> nums = [1, 2]\n"
+        + "    A.read(name)\n    A.read(new URL('http://x'))\n    read(file)\n    read([:], name)\n"
+        + "    f(3)\n    f(x)\n    f(some())\n    k(null)\n    y.compareTo(3)\n    x.compareTo(y)\n    nums.remove(0)\n    Math.max(1, 2L)\n    c(String)\n    l([1])\n  }\n}\n";
+    assertEquals(List.of(), errors(compile(path, text)));
+    String[] lines = text.split("\n");
+    Map<String, String> expected = new java.util.LinkedHashMap<>();
+    expected.put("A.read(name)", "static int read(Map options, String name)");
+    expected.put("A.read(new URL", "static int read(Map options, URL url)");
+    expected.put("read(file)", "static int read(Map options, File file)");
+    expected.put("read([:], name)", "static int read(Map options, String name)");
+    expected.put("f(3)", "static String f(Integer x)");
+    expected.put("f(x)", "static String f(Integer x)");
+    expected.put("f(some())", "static String f(Object x)");
+    expected.put("k(null)", "static String k(Object x)");
+    expected.put("y.compareTo(3)", "public int compareTo(Integer arg0)");
+    expected.put("x.compareTo(y)", "public int compareTo(Integer arg0)");
+    expected.put("nums.remove(0)", "public E remove(int arg0)");
+    expected.put("Math.max(1, 2L)", "public static long max(long param0, long param1)");
+    expected.put("c(String)", "static String c(Class x)");
+    expected.put("l([1])", "static String l(List x)");
+    Map<String, String> found = new java.util.LinkedHashMap<>();
+    for (String call : expected.keySet()) {
+      int line = java.util.stream.IntStream.range(0, lines.length).filter(i -> lines[i].contains(call)).findFirst().getAsInt();
+      // on the last letter of the method's name
+      String markdown = analyzer.hover(path, line, lines[line].indexOf(call) + call.indexOf('(') - 1);
+      found.put(call, markdown == null ? null : markdown.split("\n")[1]);
+    }
+    assertEquals(expected, found);
+    assertEquals(3, analyzer.definition(path, 18, 8).range.startLine, "definition of read in A.read(new URL(...))");
+    SignatureHelp help = analyzer.signatureHelp(new CompileRequest(path, text, lookup, () -> false), 25, 17);
+    assertEquals("public int compareTo(Integer arg0)", help.signatures.get(help.activeSignature).label, "signature help in y.compareTo(3)");
+  }
+
+  /**
    * The type checker runs for every annotation that runs it ({@code @TypeChecked}, Grails's {@code @GrailsTypeChecked}
    * and {@code @GrailsCompileStatic} too), under an aliased import, and on a constructor.
    */

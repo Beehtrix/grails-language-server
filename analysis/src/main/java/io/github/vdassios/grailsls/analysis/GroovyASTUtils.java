@@ -51,10 +51,13 @@ import org.codehaus.groovy.ast.expr.ClosureExpression;
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression;
 import org.codehaus.groovy.ast.expr.DeclarationExpression;
 import org.codehaus.groovy.ast.expr.Expression;
+import org.codehaus.groovy.ast.expr.ListExpression;
 import org.codehaus.groovy.ast.expr.MethodCall;
 import org.codehaus.groovy.ast.expr.MapExpression;
 import org.codehaus.groovy.ast.expr.MethodCallExpression;
 import org.codehaus.groovy.ast.expr.PropertyExpression;
+import org.codehaus.groovy.ast.expr.SpreadExpression;
+import org.codehaus.groovy.ast.expr.SpreadMapExpression;
 import org.codehaus.groovy.ast.expr.StaticMethodCallExpression;
 import org.codehaus.groovy.ast.expr.TupleExpression;
 import org.codehaus.groovy.ast.expr.VariableExpression;
@@ -731,11 +734,26 @@ public class GroovyASTUtils {
         return target;
     }
 
+    /**
+     * The overload a call reaches, without the type checker's target (dynamic code, and signature help): the one Groovy's
+     * runtime calls when the types of all the arguments are known ({@link #runtimeChoice}); otherwise the best match by
+     * the arguments' declared types. A bridge method ({@link #isBridge}) is never picked. {@code argIndex} is the argument
+     * being written, for signature help, or -1.
+     */
     public static MethodNode getMethodFromCallExpression(MethodCall node, ASTNodeVisitor astVisitor, int argIndex) {
-        List<MethodNode> possibleMethods = getMethodOverloadsFromCallExpression(node, astVisitor);
+        List<MethodNode> overloads = getMethodOverloadsFromCallExpression(node, astVisitor);
+        List<MethodNode> possibleMethods = overloads.stream().filter(method -> !isBridge(method)).collect(Collectors.toList());
+        if (possibleMethods.isEmpty()) {
+            possibleMethods = overloads;
+        }
         // named arguments, foo(a: 1), are a TupleExpression holding one map; an ArgumentListExpression is a tuple too
         if (!possibleMethods.isEmpty() && node.getArguments() instanceof TupleExpression) {
             TupleExpression actualArguments = (TupleExpression) node.getArguments();
+            // an argument still being written past the last one: its type isn't known
+            MethodNode chosen = argIndex < actualArguments.getExpressions().size() ? runtimeChoice(node, possibleMethods, astVisitor) : null;
+            if (chosen != null) {
+                return chosen;
+            }
             MethodNode foundMethod = possibleMethods.stream().max(new Comparator<MethodNode>() {
                 public int compare(MethodNode m1, MethodNode m2) {
                     Parameter[] p1 = m1.getParameters();
@@ -753,6 +771,126 @@ public class GroovyASTUtils {
             return foundMethod;
         }
         return null;
+    }
+
+    /**
+     * Whether a method is a bridge that {@code javac} made in a class file, such as {@code Integer}'s
+     * {@code compareTo(Object)} for {@code compareTo(Integer)}. A call never reaches one in place of the method it stands
+     * for: Groovy's runtime leaves bridges out of a class's methods from Groovy 3, and the type checker out of its choice.
+     */
+    public static boolean isBridge(MethodNode method) {
+        return (method.getModifiers() & Opcodes.ACC_BRIDGE) != 0;
+    }
+
+    /**
+     * The overload Groovy's runtime calls with the call's arguments, by the type checker's own choice
+     * ({@code StaticTypeCheckingSupport.chooseBestMethod}) for the arguments' types as the runtime sees them: an argument of
+     * a primitive type is boxed, as Groovy passes it, and {@code null} is an {@code Object}, because the runtime gives it
+     * the overload with the most general parameter. A method with default arguments also stands for each overload Groovy
+     * makes from it, as the type checker's {@code findMethodsWithGenerated} does. Null when an argument's type isn't
+     * known (dynamically typed: the type of its value decides at run time), or when no single overload is best.
+     */
+    private static MethodNode runtimeChoice(MethodCall call, List<MethodNode> methods, ASTNodeVisitor astVisitor) {
+        // a call's argument can be typed by the call itself: def x = f(x)
+        if (!TYPING.get().add((ASTNode) call)) {
+            return null;
+        }
+        try {
+            ClassNode[] types = runtimeArgumentTypes((TupleExpression) call.getArguments(), astVisitor);
+            if (types == null) {
+                return null;
+            }
+            Map<MethodNode, MethodNode> origin = new java.util.IdentityHashMap<>();
+            List<MethodNode> candidates = new ArrayList<>();
+            for (MethodNode method : methods) {
+                candidates.add(method);
+                origin.put(method, method);
+                for (MethodNode generated : withoutDefaults(method)) {
+                    candidates.add(generated);
+                    origin.put(generated, method);
+                }
+            }
+            ClassNode receiver = call instanceof MethodCallExpression
+                    ? getTypeOfReceiver(((MethodCallExpression) call).getObjectExpression(), (ASTNode) call, astVisitor)
+                    : call instanceof StaticMethodCallExpression ? ((StaticMethodCallExpression) call).getOwnerType()
+                    : call instanceof ConstructorCallExpression ? ((ConstructorCallExpression) call).getType() : null;
+            List<MethodNode> best;
+            try {
+                best = members(() -> StaticTypeCheckingSupport.chooseBestMethod(receiver, candidates, types), Collections.emptyList());
+            } catch (RuntimeException e) {
+                // the type checker's choice expects a resolved compile: in dynamic code a type can be missing
+                return null;
+            }
+            Set<MethodNode> chosen = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            for (MethodNode method : best) {
+                chosen.add(origin.get(method));
+            }
+            return chosen.size() == 1 ? chosen.iterator().next() : null;
+        } finally {
+            TYPING.get().remove((ASTNode) call);
+        }
+    }
+
+    /** The types of a call's arguments as Groovy's runtime sees them ({@link #runtimeChoice}), or null when one isn't known. */
+    private static ClassNode[] runtimeArgumentTypes(TupleExpression arguments, ASTNodeVisitor astVisitor) {
+        List<Expression> expressions = arguments.getExpressions();
+        ClassNode[] types = new ClassNode[expressions.size()];
+        for (int i = 0; i < types.length; i++) {
+            Expression argument = expressions.get(i);
+            ClassNode type;
+            if (argument instanceof ConstantExpression && ((ConstantExpression) argument).isNullExpression()) {
+                type = ClassHelper.OBJECT_TYPE;
+            } else if (argument instanceof MapExpression) {
+                // a map literal, named arguments included, and a list literal: what Groovy makes of them
+                type = ClassHelper.make(java.util.LinkedHashMap.class);
+            } else if (argument instanceof ListExpression) {
+                type = ClassHelper.make(ArrayList.class);
+            } else if (argument instanceof ClassExpression) {
+                // a class name passes the class
+                type = ClassHelper.CLASS_Type;
+            } else if (argument instanceof SpreadExpression || argument instanceof SpreadMapExpression) {
+                return null;
+            } else {
+                type = getTypeOfNode(argument, astVisitor);
+                if (type == null || ClassHelper.OBJECT_TYPE.equals(type) || ClassHelper.VOID_TYPE.equals(type)) {
+                    return null;
+                }
+                if (ClassHelper.isPrimitiveType(type)) {
+                    type = ClassHelper.getWrapper(type);
+                }
+            }
+            types[i] = type;
+        }
+        return types;
+    }
+
+    /**
+     * The overloads Groovy makes from a method with default arguments, as the type checker's
+     * {@code addGeneratedMethods} makes them: the last default argument left out, then the last two, and so on. Each holds
+     * the method's own parameters. Empty for a method without default arguments.
+     */
+    private static List<MethodNode> withoutDefaults(MethodNode method) {
+        Parameter[] parameters = method.getParameters();
+        int defaults = (int) Arrays.stream(parameters).filter(Parameter::hasInitialExpression).count();
+        List<MethodNode> generated = new ArrayList<>();
+        for (int left = 1; left <= defaults; left++) {
+            List<Parameter> kept = new ArrayList<>();
+            int seen = 0;
+            for (Parameter parameter : parameters) {
+                if (parameter.hasInitialExpression() && ++seen > defaults - left) {
+                    continue;
+                }
+                kept.add(parameter);
+            }
+            Parameter[] keptParameters = kept.toArray(new Parameter[0]);
+            MethodNode overload = method instanceof ConstructorNode
+                    ? new ConstructorNode(method.getModifiers(), keptParameters, method.getExceptions(), StaticTypeCheckingVisitor.GENERATED_EMPTY_STATEMENT)
+                    : new MethodNode(method.getName(), method.getModifiers(), method.getReturnType(), keptParameters, method.getExceptions(),
+                            StaticTypeCheckingVisitor.GENERATED_EMPTY_STATEMENT);
+            overload.setDeclaringClass(method.getDeclaringClass());
+            generated.add(overload);
+        }
+        return generated;
     }
 
     /** A map literal, named arguments included, is typed Object in the AST: count it as a Map. */
